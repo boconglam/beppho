@@ -1,7 +1,20 @@
-import React, { useMemo, useState } from 'react';
-import { Minus, Plus, QrCode, ShoppingBag, Trash2, Truck, Store, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  Check,
+  Copy,
+  Minus,
+  Plus,
+  QrCode,
+  ShoppingBag,
+  Store,
+  Trash2,
+  Truck,
+  X,
+} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  BankAccount,
   Branch,
   CartItem,
   OrderType,
@@ -11,6 +24,13 @@ import {
   UserProfile,
   formatVND,
 } from '../types/app';
+import {
+  VIETNAM_BANKS,
+  buildVietQrPayload,
+  findVietnamBankByBin,
+  getPersonalBankAccounts,
+  normalizeVietQrText,
+} from '../lib/vietnamBanks';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -19,10 +39,14 @@ interface CartDrawerProps {
   onUpdateQty: (productId: string, delta: number) => void;
   onRemoveItem: (productId: string) => void;
   selectedBranch: Branch;
+  bankAccounts: BankAccount[];
   userProfile: UserProfile | null;
   promotions: Promotion[];
   unusedRedemptions: Redemption[];
   initialPromoCode?: string;
+  onSavePersonalBank: (
+    account: Omit<BankAccount, 'id' | 'ownerUid' | 'ownerName' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
   onRequireLogin: () => void;
   onSubmitOrder: (payload: {
     customerName: string;
@@ -34,6 +58,7 @@ interface CartDrawerProps {
     discountAmount: number;
     redemptionId?: string;
     promoCodeApplied?: string;
+    bankLabel?: string;
   }) => Promise<void>;
 }
 
@@ -44,10 +69,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onUpdateQty,
   onRemoveItem,
   selectedBranch,
+  bankAccounts,
   userProfile,
   promotions,
   unusedRedemptions,
   initialPromoCode = '',
+  onSavePersonalBank,
   onRequireLogin,
   onSubmitOrder,
 }) => {
@@ -59,6 +86,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [note, setNote] = useState('');
   const [promoCodeInput, setPromoCodeInput] = useState(initialPromoCode);
   const [selectedRedemptionId, setSelectedRedemptionId] = useState<string>('');
+  const [selectedBankId, setSelectedBankId] = useState<string>('');
+  const [useCustomBank, setUseCustomBank] = useState<boolean>(false);
+  const [customBankBin, setCustomBankBin] = useState<string>(VIETNAM_BANKS[0].bin);
+  const [customAccNumber, setCustomAccNumber] = useState<string>('');
+  const [customAccHolder, setCustomAccHolder] = useState<string>('');
+  const [savingBank, setSavingBank] = useState(false);
+  const [copiedStk, setCopiedStk] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -100,6 +134,61 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const totalAmount = Math.max(0, subtotal + deliveryFee - discountAmount);
   const totalPointsEarned = items.reduce((sum, i) => sum + i.product.pointsReward * i.quantity, 0);
 
+  const myActiveBankAccounts = useMemo(() => {
+    if (!userProfile) return [];
+    return getPersonalBankAccounts(bankAccounts, userProfile.uid, selectedBranch.id).filter(
+      (b) => b.active && (b.branchId === selectedBranch.id || b.branchId === 'all')
+    );
+  }, [bankAccounts, userProfile, selectedBranch.id]);
+
+  useEffect(() => {
+    if (myActiveBankAccounts.length === 0) {
+      setSelectedBankId('');
+      return;
+    }
+    if (!useCustomBank && !myActiveBankAccounts.some((b) => b.id === selectedBankId)) {
+      setSelectedBankId(myActiveBankAccounts[0].id);
+    }
+  }, [myActiveBankAccounts, selectedBankId, useCustomBank]);
+
+  const savedBankAccount = useMemo(
+    () => (!useCustomBank ? myActiveBankAccounts.find((b) => b.id === selectedBankId) || null : null),
+    [myActiveBankAccounts, selectedBankId, useCustomBank]
+  );
+
+  const activeBankAccount = useMemo(() => {
+    if (savedBankAccount) return savedBankAccount;
+    const cleanNum = customAccNumber.replace(/[^a-zA-Z0-9]/g, '');
+    if (cleanNum.length < 4) return null;
+    const meta = findVietnamBankByBin(customBankBin) || VIETNAM_BANKS[0];
+    const cleanHolder = (
+      normalizeVietQrText(customAccHolder, 120).toUpperCase() ||
+      customAccHolder.trim() ||
+      normalizeVietQrText(userProfile?.displayName || 'CHU TAI KHOAN', 120).toUpperCase()
+    ).slice(0, 120);
+    return {
+      bankBin: meta.bin,
+      bankCode: meta.code,
+      bankName: meta.shortName,
+      accountNumber: cleanNum,
+      accountHolder: cleanHolder,
+    };
+  }, [savedBankAccount, customAccNumber, customBankBin, customAccHolder, userProfile]);
+
+  const cartTransferNote = normalizeVietQrText(
+    `BEPPHO ${customerPhone.replace(/\s+/g, '') || 'DONHANG'}`,
+    40
+  );
+
+  const cartQrPayload = activeBankAccount
+    ? buildVietQrPayload({
+        bankBin: activeBankAccount.bankBin,
+        accountNumber: activeBankAccount.accountNumber,
+        amount: totalAmount,
+        description: cartTransferNote,
+      })
+    : '';
+
   if (!isOpen) return null;
 
   const handleCheckout = async (e: React.FormEvent) => {
@@ -132,6 +221,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         discountAmount,
         redemptionId: selectedVoucher?.id,
         promoCodeApplied: matchedPromo?.discountCode,
+        bankLabel:
+          paymentMethod === 'qr' && activeBankAccount
+            ? `${activeBankAccount.bankName} (${activeBankAccount.accountNumber})`
+            : undefined,
       });
       setNote('');
       setSelectedRedemptionId('');
@@ -367,18 +460,168 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
 
                 {paymentMethod === 'qr' && (
-                  <div className="bg-[#FAFAFA] border border-zinc-200 rounded-xl p-4 flex items-center gap-4">
-                    <div className="bg-white p-2 rounded-lg border border-zinc-200 shrink-0">
-                      <QRCodeSVG
-                        value={`BEPPHO|ORDER|${selectedBranch.id}|${totalAmount}`}
-                        size={88}
-                        level="M"
-                      />
+                  <div className="bg-[#FAFAFA] border border-zinc-200 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-zinc-700 flex items-center gap-1.5">
+                        <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
+                        <span>Ngân hàng &amp; STK cá nhân nhận QR</span>
+                      </span>
+                      {myActiveBankAccounts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setUseCustomBank((v) => !v)}
+                          className="text-xs font-medium text-[#0F766E] hover:underline"
+                        >
+                          {useCustomBank ? 'Chọn STK đã lưu' : '+ Nhập STK khác'}
+                        </button>
+                      )}
                     </div>
-                    <div className="text-xs text-zinc-600 space-y-1">
-                      <p className="font-semibold text-zinc-900">Mã QR thanh toán đơn hàng</p>
-                      <p>Quét bằng app ngân hàng để thanh toán nhanh số tiền <span className="font-mono-tabular font-semibold text-zinc-900">{formatVND(totalAmount)}</span>.</p>
-                    </div>
+
+                    {myActiveBankAccounts.length > 0 && !useCustomBank ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {myActiveBankAccounts.map((acc) => {
+                          const isSelected = savedBankAccount?.id === acc.id;
+                          const meta = findVietnamBankByBin(acc.bankBin);
+                          return (
+                            <button
+                              key={acc.id}
+                              type="button"
+                              onClick={() => {
+                                setUseCustomBank(false);
+                                setSelectedBankId(acc.id);
+                              }}
+                              className={`px-2.5 py-2 rounded-lg border text-left transition-colors min-h-[40px] ${
+                                isSelected
+                                  ? 'border-[#0F766E] bg-white text-zinc-950 shadow-2xs'
+                                  : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: meta?.accentColor || '#0F766E' }}
+                                />
+                                <span className="text-xs font-semibold truncate">{acc.bankName}</span>
+                              </div>
+                              <p className="text-[11px] font-mono text-zinc-500 truncate">
+                                {acc.accountNumber}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <select
+                          aria-label="Chọn ngân hàng Việt Nam"
+                          value={customBankBin}
+                          onChange={(e) => setCustomBankBin(e.target.value)}
+                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs min-h-[38px]"
+                        >
+                          {VIETNAM_BANKS.map((b) => (
+                            <option key={b.bin} value={b.bin}>
+                              {b.shortName} ({b.code}) — {b.fullName}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            maxLength={30}
+                            placeholder="Nhập STK cá nhân (nếu tạo QR ngay)"
+                            value={customAccNumber}
+                            onChange={(e) =>
+                              setCustomAccNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))
+                            }
+                            className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs font-mono min-h-[38px]"
+                          />
+                          <input
+                            type="text"
+                            maxLength={120}
+                            placeholder="Tên chủ tài khoản"
+                            value={customAccHolder}
+                            onChange={(e) => setCustomAccHolder(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs uppercase min-h-[38px]"
+                          />
+                        </div>
+                        {userProfile && customAccNumber.replace(/[^a-zA-Z0-9]/g, '').length >= 4 && (
+                          <button
+                            type="button"
+                            disabled={savingBank}
+                            onClick={() => {
+                              if (!activeBankAccount) return;
+                              setSavingBank(true);
+                              void onSavePersonalBank({
+                                bankBin: activeBankAccount.bankBin,
+                                bankCode: activeBankAccount.bankCode,
+                                bankName: activeBankAccount.bankName,
+                                accountNumber: activeBankAccount.accountNumber,
+                                accountHolder: activeBankAccount.accountHolder,
+                                branchId: 'all',
+                                isDefault: myActiveBankAccounts.length === 0,
+                                active: true,
+                              }).finally(() => {
+                                setSavingBank(false);
+                                setUseCustomBank(false);
+                              });
+                            }}
+                            className="w-full py-1.5 px-3 rounded-lg border border-[#0F766E]/40 bg-emerald-50/70 text-[#0F766E] text-xs font-medium hover:bg-emerald-100/70"
+                          >
+                            {savingBank ? 'Đang lưu...' : 'Lưu STK cá nhân này'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {activeBankAccount && cartQrPayload ? (
+                      <div className="flex items-center gap-3.5 pt-1">
+                        <div className="bg-white p-2 rounded-lg border border-zinc-200 shrink-0">
+                          <QRCodeSVG value={cartQrPayload} size={104} level="M" />
+                        </div>
+                        <div className="text-xs text-zinc-600 space-y-1 min-w-0 flex-1">
+                          <p className="font-semibold text-zinc-900">
+                            {activeBankAccount.bankName} ({activeBankAccount.bankCode})
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-semibold text-zinc-950 truncate">
+                              {activeBankAccount.accountNumber}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(activeBankAccount.accountNumber);
+                                setCopiedStk(true);
+                                setTimeout(() => setCopiedStk(false), 1600);
+                              }}
+                              aria-label="Sao chép số tài khoản"
+                              className="text-[#0F766E] hover:opacity-80 shrink-0"
+                            >
+                              {copiedStk ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-zinc-500 truncate">
+                            {activeBankAccount.accountHolder}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">
+                            Số tiền:{' '}
+                            <span className="font-mono-tabular font-semibold text-zinc-900">
+                              {formatVND(totalAmount)}
+                            </span>
+                          </p>
+                          <p className="text-[11px] font-mono text-[#0F766E] truncate">
+                            ND: {cartTransferNote}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zinc-500 leading-relaxed">
+                        Bạn có thể chọn ngân hàng và nhập STK cá nhân ở trên để tạo VietQR ngay, hoặc đặt đơn để nhận mã QR từ tài khoản cá nhân của người trực tiếp xử lý đơn hàng.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

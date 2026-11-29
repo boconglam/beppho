@@ -119,7 +119,7 @@ service cloud.firestore {
 
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'provider', 'role', 'requestedRole', 'approvalStatus', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'address', 'provider', 'role', 'requestedRole', 'approvalStatus', 'branchId', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'address', 'provider', 'role', 'requestedRole', 'approvalStatus', 'branchId', 'inviteId', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.email is string && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -130,6 +130,7 @@ service cloud.firestore {
         && data.requestedRole in ['admin', 'staff', 'cashier', 'accountant', 'customer']
         && data.approvalStatus in ['approved', 'pending', 'rejected']
         && (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128))
+        && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128))
         && data.isLoyaltyMember is bool
         && data.loyaltyPoints is number && data.loyaltyPoints >= 0 && data.loyaltyPoints <= 10000000
         && data.totalSpent is number && data.totalSpent >= 0 && data.totalSpent <= 10000000000
@@ -138,9 +139,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['id', 'email', 'displayName', 'assignedRole', 'branchId', 'status', 'invitedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'email', 'displayName', 'phone', 'assignedRole', 'branchId', 'status', 'invitedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 20))
+        && data.assignedRole in ['admin', 'staff', 'cashier', 'accountant']
+        && isValidId(data.branchId)
+        && data.status in ['pending_login', 'activated']
+        && isValidId(data.invitedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidOrder(data) {
       return data.keys().hasAll(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'deliveryAddress', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'deliveryAddress', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'note', 'handlerUid', 'handlerName', 'handlerBankBin', 'handlerBankCode', 'handlerBankName', 'handlerAccountNumber', 'handlerAccountHolder', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32
         && isValidId(data.userId)
@@ -161,6 +177,13 @@ service cloud.firestore {
         && data.paymentStatus in ['pending', 'paid']
         && data.status in ['pending', 'preparing', 'delivering', 'completed', 'cancelled']
         && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && (!('handlerUid' in data) || isValidId(data.handlerUid))
+        && (!('handlerName' in data) || (data.handlerName is string && data.handlerName.size() >= 1 && data.handlerName.size() <= 120))
+        && (!('handlerBankBin' in data) || (data.handlerBankBin is string && data.handlerBankBin.size() >= 6 && data.handlerBankBin.size() <= 12 && data.handlerBankBin.matches('^[0-9]+$')))
+        && (!('handlerBankCode' in data) || (data.handlerBankCode is string && data.handlerBankCode.size() >= 2 && data.handlerBankCode.size() <= 20))
+        && (!('handlerBankName' in data) || (data.handlerBankName is string && data.handlerBankName.size() >= 2 && data.handlerBankName.size() <= 120))
+        && (!('handlerAccountNumber' in data) || (data.handlerAccountNumber is string && data.handlerAccountNumber.size() >= 4 && data.handlerAccountNumber.size() <= 30 && data.handlerAccountNumber.matches('^[a-zA-Z0-9]+$')))
+        && (!('handlerAccountHolder' in data) || (data.handlerAccountHolder is string && data.handlerAccountHolder.size() >= 2 && data.handlerAccountHolder.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -218,9 +241,34 @@ service cloud.firestore {
         && data.readAt is timestamp;
     }
 
+    function isValidBankAccount(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'ownerName', 'bankBin', 'bankCode', 'bankName', 'accountNumber', 'accountHolder', 'branchId', 'isDefault', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'ownerName', 'bankBin', 'bankCode', 'bankName', 'accountNumber', 'accountHolder', 'branchId', 'isDefault', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && data.bankBin is string && data.bankBin.size() >= 6 && data.bankBin.size() <= 12 && data.bankBin.matches('^[0-9]+$')
+        && data.bankCode is string && data.bankCode.size() >= 2 && data.bankCode.size() <= 20
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 120
+        && data.accountNumber is string && data.accountNumber.size() >= 4 && data.accountNumber.size() <= 30 && data.accountNumber.matches('^[a-zA-Z0-9]+$')
+        && data.accountHolder is string && data.accountHolder.size() >= 2 && data.accountHolder.size() <= 120
+        && isValidId(data.branchId)
+        && data.isDefault is bool
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidStaffInvite(inviteId, assignedRole) {
+      return isValidId(inviteId)
+        && exists(/databases/$(database)/documents/staffInvites/$(inviteId))
+        && get(/databases/$(database)/documents/staffInvites/$(inviteId)).data.email == request.auth.token.email
+        && get(/databases/$(database)/documents/staffInvites/$(inviteId)).data.assignedRole == assignedRole;
+    }
+
     // --- Collection Match Blocks ---
 
-    // 1. Branches (Public catalog read, Admin write)
+    // 1. Branches (Public catalog read, Admin/SuperAdmin create, edit & delete)
     match /branches/{branchId} {
       allow get: if isValidId(branchId);
       allow list: if true;
@@ -233,7 +281,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isApprovedAdmin();
-      allow delete: if isSuperAdmin() && isValidId(branchId);
+      allow delete: if isApprovedAdmin() && isValidId(branchId);
     }
 
     // 2. Products (Public menu read, Admin write)
@@ -268,12 +316,59 @@ service cloud.firestore {
       allow delete: if isApprovedAdmin() && isValidId(rewardId);
     }
 
-    // 4. Users (PII isolated, Super Admin RBAC approval)
+    // 4. Staff Invites (Super Admin & Admin add/assign staff by email)
+    match /staffInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerified() && (isApprovedAdmin() || existing().email == request.auth.token.email);
+      allow list: if isVerified() && (isApprovedAdmin() || resource.data.email == request.auth.token.email);
+
+      allow create: if isVerified() && isValidId(inviteId) && isValidStaffInvite(incoming())
+        && incoming().id == inviteId
+        && incoming().invitedBy == request.auth.uid
+        && incoming().status == 'pending_login'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (isApprovedAdmin() && incoming().assignedRole in ['staff', 'cashier', 'accountant'])
+        );
+
+      allow update: if isVerified() && isValidId(inviteId) && isValidStaffInvite(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'assignedRole', 'branchId', 'status', 'updatedAt'])
+          )
+          ||
+          (
+            isApprovedAdmin()
+            && existing().assignedRole in ['staff', 'cashier', 'accountant']
+            && incoming().assignedRole in ['staff', 'cashier', 'accountant']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'assignedRole', 'branchId', 'status', 'updatedAt'])
+          )
+          ||
+          (
+            existing().email == request.auth.token.email
+            && existing().status == 'pending_login'
+            && incoming().status == 'activated'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(inviteId) && (
+        isSuperAdmin()
+        || (isApprovedAdmin() && existing().assignedRole in ['staff', 'cashier', 'accountant'])
+      );
+    }
+
+    // 5. Users (PII isolated, Super Admin & Admin RBAC approval)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isApprovedStaffAny());
       allow list: if isSignedIn() && (isSuperAdmin() || isApprovedFinanceOrAdmin() || resource.data.uid == request.auth.uid);
 
-      allow create: if isSignedIn() && isValidId(userId) && isOwner(userId) && isValidUser(incoming())
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId) && isValidUser(incoming())
         && incoming().uid == request.auth.uid
         && incoming().uid == userId
         && incoming().createdAt == request.time
@@ -285,6 +380,13 @@ service cloud.firestore {
           (isSuperAdminEmail() && incoming().role == 'super_admin' && incoming().approvalStatus == 'approved')
           ||
           (
+            'inviteId' in incoming()
+            && incoming().role in ['admin', 'staff', 'cashier', 'accountant']
+            && incoming().approvalStatus == 'approved'
+            && hasValidStaffInvite(incoming().inviteId, incoming().role)
+          )
+          ||
+          (
             incoming().role == 'customer'
             && (
               (incoming().requestedRole == 'customer' && incoming().approvalStatus == 'approved')
@@ -294,15 +396,24 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming())
+      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Super Admin can approve/assign roles, branches, points
+          // Tier 1a: Super Admin can approve/assign any roles, branches, points
           (
             isSuperAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'approvalStatus', 'branchId', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'displayName', 'phone', 'address', 'updatedAt'])
+          )
+          ||
+          // Tier 1b: Approved Admin can assign/manage non-admin staff roles (staff, cashier, accountant, customer)
+          (
+            isApprovedAdmin()
+            && existing().role != 'super_admin'
+            && existing().role != 'admin'
+            && incoming().role in ['staff', 'cashier', 'accountant', 'customer']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'approvalStatus', 'branchId', 'updatedAt'])
           )
           ||
           // Tier 2: Approved Staff/Cashier/Admin can award loyalty points & spend on completed orders
@@ -311,7 +422,20 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['loyaltyPoints', 'totalSpent', 'tier', 'updatedAt'])
           )
           ||
-          // Tier 3a: Owner updating own contact info or applying for staff role (cannot self-approve or raise points)
+          // Tier 3a: Owner claiming a pre-assigned staff invite matching their verified email
+          (
+            isOwner(userId)
+            && 'inviteId' in incoming()
+            && incoming().role in ['admin', 'staff', 'cashier', 'accountant']
+            && incoming().approvalStatus == 'approved'
+            && incoming().loyaltyPoints == existing().loyaltyPoints
+            && incoming().totalSpent == existing().totalSpent
+            && incoming().tier == existing().tier
+            && hasValidStaffInvite(incoming().inviteId, incoming().role)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'approvalStatus', 'branchId', 'inviteId', 'updatedAt'])
+          )
+          ||
+          // Tier 3b: Owner updating own contact info or applying for staff role (cannot self-approve or raise points)
           (
             isOwner(userId)
             && incoming().role == existing().role
@@ -333,7 +457,7 @@ service cloud.firestore {
             )
           )
           ||
-          // Tier 3b: Owner spending loyalty points (can only decrease points >= 0)
+          // Tier 3c: Owner spending loyalty points (can only decrease points >= 0)
           (
             isOwner(userId)
             && incoming().role == existing().role
@@ -347,7 +471,7 @@ service cloud.firestore {
       match /readNotifications/{notificationId} {
         allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
         allow list: if isValidId(userId) && isOwner(userId);
-        allow create, update: if isValidId(userId) && isValidId(notificationId) && isOwner(userId)
+        allow create, update: if isVerified() && isValidId(userId) && isValidId(notificationId) && isOwner(userId)
           && isValidReadNotification(incoming())
           && incoming().notificationId == notificationId
           && incoming().readAt == request.time;
@@ -355,36 +479,46 @@ service cloud.firestore {
       }
     }
 
-    // 5. Orders (PII & financial isolation)
+    // 6. Orders (PII & financial isolation)
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isApprovedStaffAny());
       allow list: if isSignedIn() && (isApprovedStaffAny() || resource.data.userId == request.auth.uid);
 
-      allow create: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming())
+      allow create: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().userId == request.auth.uid
-        && incoming().status == 'pending'
+        && (incoming().status == 'pending' || (incoming().status == 'completed' && isApprovedStaffAny()))
+        && (!('handlerUid' in incoming()) || (incoming().handlerUid == request.auth.uid && isApprovedStaffAny()))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/branches/$(incoming().branchId));
 
-      allow update: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming())
+      allow update: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Approved Admin / Super Admin can override states
+          // Tier 1: Approved Admin / Super Admin can override status/note only (cannot overwrite handler bank account)
           (
             isApprovedAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'note', 'updatedAt'])
           )
           ||
-          // Tier 2: Approved Staff / Cashier can progress active non-terminal orders
+          // Tier 2: Order handler claims unclaimed order or updates own handled order with own QR bank account
           (
             isApprovedStaffAny()
             && !(existing().status in ['completed', 'cancelled'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentStatus', 'handlerUid', 'handlerName',
+              'handlerBankBin', 'handlerBankCode', 'handlerBankName',
+              'handlerAccountNumber', 'handlerAccountHolder', 'updatedAt'
+            ])
+            && (
+              (!('handlerUid' in existing()) && (!('handlerUid' in incoming()) || incoming().handlerUid == request.auth.uid))
+              ||
+              (('handlerUid' in existing()) && existing().handlerUid == request.auth.uid && incoming().handlerUid == existing().handlerUid)
+            )
           )
           ||
           // Tier 3: Customer can cancel their own pending order or mark QR transfer sent while pending
@@ -402,12 +536,12 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(orderId);
     }
 
-    // 6. Redemptions (Loyalty reward vouchers)
+    // 7. Redemptions (Loyalty reward vouchers)
     match /redemptions/{redemptionId} {
       allow get: if isValidId(redemptionId) && isSignedIn() && (existing().userId == request.auth.uid || isApprovedStaffAny());
       allow list: if isSignedIn() && (isApprovedStaffAny() || resource.data.userId == request.auth.uid);
 
-      allow create: if isSignedIn() && isValidId(redemptionId) && isValidRedemption(incoming())
+      allow create: if isVerified() && isValidId(redemptionId) && isValidRedemption(incoming())
         && incoming().id == redemptionId
         && incoming().userId == request.auth.uid
         && incoming().used == false
@@ -415,7 +549,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/rewards/$(incoming().rewardId));
 
-      allow update: if isSignedIn() && isValidId(redemptionId) && isValidRedemption(incoming())
+      allow update: if isVerified() && isValidId(redemptionId) && isValidRedemption(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
         && incoming().rewardId == existing().rewardId
@@ -429,7 +563,7 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(redemptionId);
     }
 
-    // 7. Promotions (Public active view, Admin write)
+    // 8. Promotions (Public active view, Admin write)
     match /promotions/{promotionId} {
       allow get: if isValidId(promotionId) && (existing().active == true || isApprovedStaffAny());
       allow list: if resource.data.active == true || isApprovedStaffAny();
@@ -451,7 +585,7 @@ service cloud.firestore {
       allow delete: if isApprovedAdmin() && isValidId(promotionId);
     }
 
-    // 8. Notifications (Automated promo broadcasts)
+    // 9. Notifications (Automated promo broadcasts)
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId);
       allow list: if true;
@@ -464,6 +598,30 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isApprovedAdmin() && isValidId(notificationId);
+    }
+
+    // 10. Bank Accounts (Strictly private & owner-managed per person; Super Admin / Admin / Store Owner cannot view, edit, disable, or delete others' accounts)
+    match /bankAccounts/{bankAccountId} {
+      allow get: if isValidId(bankAccountId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerified() && isValidId(bankAccountId) && isValidBankAccount(incoming())
+        && incoming().id == bankAccountId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().branchId == 'all' || exists(/databases/$(database)/documents/branches/$(incoming().branchId)));
+
+      allow update: if isVerified() && isValidId(bankAccountId) && isValidBankAccount(incoming())
+        && incoming().id == existing().id
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().branchId == 'all' || exists(/databases/$(database)/documents/branches/$(incoming().branchId)))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'bankBin', 'bankCode', 'bankName', 'accountNumber', 'accountHolder', 'branchId', 'isDefault', 'active', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(bankAccountId) && existing().ownerUid == request.auth.uid;
     }
   }
 }

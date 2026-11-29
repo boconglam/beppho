@@ -156,7 +156,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'deliveryAddress', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'deliveryAddress', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'note', 'handlerUid', 'handlerName', 'handlerBankBin', 'handlerBankCode', 'handlerBankName', 'handlerAccountNumber', 'handlerAccountHolder', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32
         && isValidId(data.userId)
@@ -177,6 +177,13 @@ service cloud.firestore {
         && data.paymentStatus in ['pending', 'paid']
         && data.status in ['pending', 'preparing', 'delivering', 'completed', 'cancelled']
         && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && (!('handlerUid' in data) || isValidId(data.handlerUid))
+        && (!('handlerName' in data) || (data.handlerName is string && data.handlerName.size() >= 1 && data.handlerName.size() <= 120))
+        && (!('handlerBankBin' in data) || (data.handlerBankBin is string && data.handlerBankBin.size() >= 6 && data.handlerBankBin.size() <= 12 && data.handlerBankBin.matches('^[0-9]+$')))
+        && (!('handlerBankCode' in data) || (data.handlerBankCode is string && data.handlerBankCode.size() >= 2 && data.handlerBankCode.size() <= 20))
+        && (!('handlerBankName' in data) || (data.handlerBankName is string && data.handlerBankName.size() >= 2 && data.handlerBankName.size() <= 120))
+        && (!('handlerAccountNumber' in data) || (data.handlerAccountNumber is string && data.handlerAccountNumber.size() >= 4 && data.handlerAccountNumber.size() <= 30 && data.handlerAccountNumber.matches('^[a-zA-Z0-9]+$')))
+        && (!('handlerAccountHolder' in data) || (data.handlerAccountHolder is string && data.handlerAccountHolder.size() >= 2 && data.handlerAccountHolder.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -232,6 +239,24 @@ service cloud.firestore {
         && data.keys().hasOnly(['notificationId', 'readAt'])
         && isValidId(data.notificationId)
         && data.readAt is timestamp;
+    }
+
+    function isValidBankAccount(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'ownerName', 'bankBin', 'bankCode', 'bankName', 'accountNumber', 'accountHolder', 'branchId', 'isDefault', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'ownerName', 'bankBin', 'bankCode', 'bankName', 'accountNumber', 'accountHolder', 'branchId', 'isDefault', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && data.bankBin is string && data.bankBin.size() >= 6 && data.bankBin.size() <= 12 && data.bankBin.matches('^[0-9]+$')
+        && data.bankCode is string && data.bankCode.size() >= 2 && data.bankCode.size() <= 20
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 120
+        && data.accountNumber is string && data.accountNumber.size() >= 4 && data.accountNumber.size() <= 30 && data.accountNumber.matches('^[a-zA-Z0-9]+$')
+        && data.accountHolder is string && data.accountHolder.size() >= 2 && data.accountHolder.size() <= 120
+        && isValidId(data.branchId)
+        && data.isDefault is bool
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function hasValidStaffInvite(inviteId, assignedRole) {
@@ -462,7 +487,8 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(orderId) && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().userId == request.auth.uid
-        && incoming().status == 'pending'
+        && (incoming().status == 'pending' || (incoming().status == 'completed' && isApprovedStaffAny()))
+        && (!('handlerUid' in incoming()) || (incoming().handlerUid == request.auth.uid && isApprovedStaffAny()))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/branches/$(incoming().branchId));
@@ -473,17 +499,26 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Approved Admin / Super Admin can override states
+          // Tier 1: Approved Admin / Super Admin can override status/note only (cannot overwrite handler bank account)
           (
             isApprovedAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'note', 'updatedAt'])
           )
           ||
-          // Tier 2: Approved Staff / Cashier can progress active non-terminal orders
+          // Tier 2: Order handler claims unclaimed order or updates own handled order with own QR bank account
           (
             isApprovedStaffAny()
             && !(existing().status in ['completed', 'cancelled'])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentStatus', 'handlerUid', 'handlerName',
+              'handlerBankBin', 'handlerBankCode', 'handlerBankName',
+              'handlerAccountNumber', 'handlerAccountHolder', 'updatedAt'
+            ])
+            && (
+              (!('handlerUid' in existing()) && (!('handlerUid' in incoming()) || incoming().handlerUid == request.auth.uid))
+              ||
+              (('handlerUid' in existing()) && existing().handlerUid == request.auth.uid && incoming().handlerUid == existing().handlerUid)
+            )
           )
           ||
           // Tier 3: Customer can cancel their own pending order or mark QR transfer sent while pending
@@ -563,6 +598,30 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isApprovedAdmin() && isValidId(notificationId);
+    }
+
+    // 10. Bank Accounts (Strictly private & owner-managed per person; Super Admin / Admin / Store Owner cannot view, edit, disable, or delete others' accounts)
+    match /bankAccounts/{bankAccountId} {
+      allow get: if isValidId(bankAccountId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerified() && isValidId(bankAccountId) && isValidBankAccount(incoming())
+        && incoming().id == bankAccountId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().branchId == 'all' || exists(/databases/$(database)/documents/branches/$(incoming().branchId)));
+
+      allow update: if isVerified() && isValidId(bankAccountId) && isValidBankAccount(incoming())
+        && incoming().id == existing().id
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().branchId == 'all' || exists(/databases/$(database)/documents/branches/$(incoming().branchId)))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'bankBin', 'bankCode', 'bankName', 'accountNumber', 'accountHolder', 'branchId', 'isDefault', 'active', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(bankAccountId) && existing().ownerUid == request.auth.uid;
     }
   }
 }

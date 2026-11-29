@@ -112,7 +112,7 @@ export async function getLocalSyncStats(): Promise<LocalSyncStats> {
 }
 
 export async function exportLocalBackupJson(): Promise<void> {
-  const keys = ['branches', 'products', 'rewards', 'orders', 'users', 'promotions', 'notifications'];
+  const keys = ['branches', 'products', 'rewards', 'bankAccounts', 'orders', 'users', 'promotions', 'notifications'];
   const payload: Record<string, unknown> = {
     exportedAt: new Date().toISOString(),
     app: 'Bếp Phố Cloud + Local Sync Vault',

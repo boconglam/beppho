@@ -7,6 +7,7 @@
 4. **Order Referential & State Integrity**: Orders must reference an existing `branchId`, belong to `request.auth.uid`, start in `status == 'pending'`, and cannot mutate out of terminal states (`completed`, `cancelled`) except by approved admin/super_admin.
 5. **PII Isolation**: User documents (`email`, `phone`, `address`) and customer orders are never readable by unauthenticated or unrelated customer accounts.
 6. **Temporal Integrity**: All `createdAt` and `updatedAt` fields must equal `request.time`.
+7. **Independent Handler Bank QR Isolation**: Each order handler owns and manages only their own `/bankAccounts` records (`ownerUid == request.auth.uid`). Even `super_admin` or `admin` cannot edit, hijack, disable, or delete another user's bank account, nor overwrite another handler's assigned receiving bank account on an order.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Self-Assigned Super Admin**: Unverified or non-owner user creates `/users/{uid}` with `role: "super_admin", approvalStatus: "approved"`.
@@ -21,3 +22,6 @@
 10. **ID Poisoning**: Attacker writes document `/products/<1500-char-junk-id>` violating `isValidId()`.
 11. **Unauthorized Promo Dispatch**: Regular customer creates `/promotions/{id}` or `/notifications/{id}` to spam users.
 12. **Customer Impersonation Order**: Attacker creates `/orders/{id}` with `userId: "victim-uid"`.
+13. **Unauthorized Bank Account Tampering**: Non-owner (including super_admin or admin) attempts to update or delete another handler's `/bankAccounts/{id}` document.
+
+

@@ -1,4 +1,4 @@
-import type { Branch, Product, Reward, Promotion } from '../types/app';
+import type { Branch, Product, Promotion, Reward } from '../types/app';
 
 export const DEFAULT_BRANCHES: Branch[] = [
   {
@@ -178,3 +178,4 @@ export const DEFAULT_PROMOTIONS: Promotion[] = [
     createdBy: 'system',
   },
 ];
+

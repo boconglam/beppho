@@ -1,6 +1,8 @@
 import React from 'react';
-import { Bell, Check, Clock, PackageCheck, Truck, XCircle } from 'lucide-react';
+import { Bell, Check, Clock, PackageCheck, Truck, UserCheck, XCircle } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { AppNotification, Order, UserProfile, formatVND, getStatusLabel, toJsDate } from '../types/app';
+import { buildVietQrPayload, normalizeVietQrText } from '../lib/vietnamBanks';
 
 interface OrdersViewProps {
   userProfile: UserProfile | null;
@@ -145,6 +147,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     <p className="text-xs text-zinc-500 mt-1">
                       {order.orderType === 'delivery' ? `Giao đến: ${order.deliveryAddress}` : 'Nhận tại cơ sở'}
                     </p>
+                    {order.handlerName && (
+                      <p className="text-xs font-medium text-[#0F766E] mt-1 flex items-center gap-1.5">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>
+                          Người xử lý: {order.handlerName}
+                          {order.handlerBankName && order.handlerAccountNumber
+                            ? ` · ${order.handlerBankName} (${order.handlerAccountNumber})`
+                            : ''}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 text-xs font-medium text-zinc-800">
@@ -154,6 +167,46 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     <span>{order.paymentStatus === 'paid' ? 'Đã thanh toán' : 'Chưa thanh toán'}</span>
                   </div>
                 </div>
+
+                {order.handlerBankBin &&
+                order.handlerAccountNumber &&
+                order.paymentStatus === 'pending' &&
+                order.status !== 'cancelled' ? (
+                  <div className="bg-[#FAFAFA] border border-zinc-200 rounded-xl p-3.5 flex items-center gap-3.5">
+                    <div className="bg-white p-1.5 rounded-lg border border-zinc-200 shrink-0">
+                      <QRCodeSVG
+                        value={buildVietQrPayload({
+                          bankBin: order.handlerBankBin,
+                          accountNumber: order.handlerAccountNumber,
+                          amount: order.totalAmount,
+                          description: normalizeVietQrText(`BEPPHO ${order.orderCode}`, 40),
+                        })}
+                        size={84}
+                        level="M"
+                      />
+                    </div>
+                    <div className="text-xs text-zinc-600 space-y-0.5 min-w-0">
+                      <p className="font-semibold text-zinc-900">
+                        Quét QR thanh toán trực tiếp cho người xử lý: {order.handlerName}
+                      </p>
+                      <p className="font-mono text-zinc-800">
+                        {order.handlerBankName} ({order.handlerBankCode}) · STK:{' '}
+                        {order.handlerAccountNumber}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        Chủ TK: {order.handlerAccountHolder} · Nội dung: BEPPHO {order.orderCode}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  order.paymentMethod === 'qr' &&
+                  order.paymentStatus === 'pending' &&
+                  order.status !== 'cancelled' && (
+                    <div className="bg-[#FAFAFA] border border-zinc-200 rounded-xl px-3.5 py-2.5 text-xs text-zinc-600">
+                      Đơn thanh toán QR — Mã VietQR sẽ hiển thị theo ngân hàng và số tài khoản cá nhân của người trực tiếp nhận xử lý đơn hàng này.
+                    </div>
+                  )
+                )}
 
                 <div className="space-y-1.5 text-sm text-zinc-700">
                   {order.items.map((item, idx) => (

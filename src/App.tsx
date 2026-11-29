@@ -17,6 +17,7 @@ import {
 import {
   AppNotification,
   ApprovalStatus,
+  BankAccount,
   Branch,
   CartItem,
   Order,
@@ -46,6 +47,7 @@ import {
 } from './lib/firebase';
 import { loadLocalCollection, saveLocalCollection } from './lib/localSync';
 import { matchSmartDishVisual } from './lib/smartDishImage';
+import { getPersonalBankAccounts, normalizeVietQrText } from './lib/vietnamBanks';
 import {
   DEFAULT_BRANCHES,
   DEFAULT_PRODUCTS,
@@ -80,6 +82,7 @@ export default function App() {
   const [selectedBranchId, setSelectedBranchId] = useState<string>(DEFAULT_BRANCHES[0].id);
   const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
   const [rewards, setRewards] = useState<Reward[]>(DEFAULT_REWARDS);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [promotions, setPromotions] = useState<Promotion[]>(DEFAULT_PROMOTIONS);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [readNotificationIds, setReadNotificationIds] = useState<Record<string, boolean>>({});
@@ -162,6 +165,7 @@ export default function App() {
 
       if (!fbUser) {
         setUserProfile(null);
+        setBankAccounts([]);
         setOrders([]);
         setRedemptions([]);
         setAllUsers([]);
@@ -383,49 +387,49 @@ export default function App() {
     void (async () => {
       try {
         const checkBranch = await getDoc(doc(db, 'branches', DEFAULT_BRANCHES[0].id));
-        if (checkBranch.exists()) return;
-
-        const batch = writeBatch(db);
-        for (const b of DEFAULT_BRANCHES) {
-          batch.set(doc(db, 'branches', b.id), {
-            ...b,
+        if (!checkBranch.exists()) {
+          const batch = writeBatch(db);
+          for (const b of DEFAULT_BRANCHES) {
+            batch.set(doc(db, 'branches', b.id), {
+              ...b,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          for (const p of DEFAULT_PRODUCTS) {
+            batch.set(doc(db, 'products', p.id), {
+              ...p,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          for (const r of DEFAULT_REWARDS) {
+            batch.set(doc(db, 'rewards', r.id), {
+              ...r,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          const defaultPromo = DEFAULT_PROMOTIONS[0];
+          batch.set(doc(db, 'promotions', defaultPromo.id), {
+            ...defaultPromo,
+            createdBy: userProfile.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-        }
-        for (const p of DEFAULT_PRODUCTS) {
-          batch.set(doc(db, 'products', p.id), {
-            ...p,
+          batch.set(doc(db, 'notifications', 'notif_welcome_vip'), {
+            id: 'notif_welcome_vip',
+            promotionId: defaultPromo.id,
+            title: defaultPromo.title,
+            message: defaultPromo.message,
+            discountCode: defaultPromo.discountCode,
+            discountPercent: defaultPromo.discountPercent,
+            targetAudience: defaultPromo.targetAudience,
+            createdBy: userProfile.uid,
             createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
           });
+          await batch.commit();
         }
-        for (const r of DEFAULT_REWARDS) {
-          batch.set(doc(db, 'rewards', r.id), {
-            ...r,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        const defaultPromo = DEFAULT_PROMOTIONS[0];
-        batch.set(doc(db, 'promotions', defaultPromo.id), {
-          ...defaultPromo,
-          createdBy: userProfile.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'notifications', 'notif_welcome_vip'), {
-          id: 'notif_welcome_vip',
-          promotionId: defaultPromo.id,
-          title: defaultPromo.title,
-          message: defaultPromo.message,
-          discountCode: defaultPromo.discountCode,
-          discountPercent: defaultPromo.discountPercent,
-          targetAudience: defaultPromo.targetAudience,
-          createdBy: userProfile.uid,
-          createdAt: serverTimestamp(),
-        });
-        await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'seed_initial_catalog');
       }
@@ -510,12 +514,23 @@ export default function App() {
       );
     }
 
+    const unsubMyBanks = onSnapshot(
+      query(collection(db, 'bankAccounts'), where('ownerUid', '==', userProfile.uid)),
+      (snap) => {
+        const myDocs = snap.docs.map((d) => d.data() as BankAccount);
+        setBankAccounts(myDocs);
+        void saveLocalCollection('bankAccounts', myDocs);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'bankAccounts')
+    );
+
     return () => {
       unsubOrders();
       unsubRedemp();
       unsubReadNotifs();
       if (unsubUsers) unsubUsers();
       if (unsubInvites) unsubInvites();
+      if (unsubMyBanks) unsubMyBanks();
     };
   }, [authReady, userProfile, isStaffApproved, canListUsers, canManageStaff]);
 
@@ -660,6 +675,7 @@ export default function App() {
     note: string;
     discountAmount: number;
     redemptionId?: string;
+    bankLabel?: string;
   }) => {
     if (!userProfile) return;
     await ensureBranchExists(selectedBranch);
@@ -670,6 +686,11 @@ export default function App() {
     const pointsEarned = cart.reduce((sum, i) => sum + i.product.pointsReward * i.quantity, 0);
     const orderId = makeId('ord');
     const orderCode = `BP-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    const combinedNote = [payload.note, payload.bankLabel ? `CK VietQR: ${payload.bankLabel}` : '']
+      .filter(Boolean)
+      .join(' · ')
+      .slice(0, 300);
 
     const batch = writeBatch(db);
     const orderDoc: Record<string, unknown> = {
@@ -697,12 +718,12 @@ export default function App() {
       pointsUsed: 0,
       pointsEarned,
       paymentMethod: payload.paymentMethod,
-      paymentStatus: payload.paymentMethod === 'qr' ? 'paid' : 'pending',
+      paymentStatus: payload.paymentMethod === 'qr' && payload.bankLabel ? 'paid' : 'pending',
       status: 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (payload.note) orderDoc.note = payload.note;
+    if (combinedNote) orderDoc.note = combinedNote;
 
     batch.set(doc(db, 'orders', orderId), orderDoc);
 
@@ -725,7 +746,14 @@ export default function App() {
   };
 
   // Per-Product Instant QR Payment Order
-  const handleQuickProductQrOrder = async (product: Product, asPaidStaffPos: boolean) => {
+  const handleQuickProductQrOrder = async (
+    product: Product,
+    asPaidStaffPos: boolean,
+    selectedBank?: Pick<
+      BankAccount,
+      'bankBin' | 'bankCode' | 'bankName' | 'accountNumber' | 'accountHolder'
+    > & { ownerUid?: string }
+  ) => {
     if (!userProfile) {
       setIsAuthOpen(true);
       return;
@@ -734,6 +762,10 @@ export default function App() {
 
     const orderId = makeId('ord');
     const orderCode = `QR-${Math.floor(100000 + Math.random() * 900000)}`;
+    const qrNote = selectedBank
+      ? `Thanh toán VietQR ${selectedBank.bankName} (${selectedBank.accountNumber})`.slice(0, 300)
+      : 'Thanh toán qua mã QR sản phẩm';
+
     const orderDoc: Record<string, unknown> = {
       id: orderId,
       orderCode,
@@ -761,12 +793,31 @@ export default function App() {
       pointsUsed: 0,
       pointsEarned: product.pointsReward,
       paymentMethod: 'qr',
-      paymentStatus: 'paid',
+      paymentStatus: selectedBank ? 'paid' : 'pending',
       status: asPaidStaffPos && isStaffApproved ? 'completed' : 'pending',
-      note: 'Thanh toán qua mã QR sản phẩm',
+      note: qrNote,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+
+    if (isStaffApproved) {
+      orderDoc.handlerUid = userProfile.uid;
+      orderDoc.handlerName = userProfile.displayName;
+      const myAccounts = getPersonalBankAccounts(bankAccounts, userProfile.uid, selectedBranch.id).filter(
+        (b) => b.active
+      );
+      const handlerBank =
+        (selectedBank && (!selectedBank.ownerUid || selectedBank.ownerUid === userProfile.uid)
+          ? selectedBank
+          : myAccounts[0]) || selectedBank;
+      if (handlerBank) {
+        orderDoc.handlerBankBin = handlerBank.bankBin;
+        orderDoc.handlerBankCode = handlerBank.bankCode;
+        orderDoc.handlerBankName = handlerBank.bankName;
+        orderDoc.handlerAccountNumber = handlerBank.accountNumber;
+        orderDoc.handlerAccountHolder = handlerBank.accountHolder;
+      }
+    }
 
     try {
       await setDoc(doc(db, 'orders', orderId), orderDoc);
@@ -852,18 +903,65 @@ export default function App() {
     }
   };
 
-  // Staff / Admin / Super Admin Actions
+  // Staff / Handler Actions
+  const handleClaimOrderWithBank = async (order: Order, chosenBank?: BankAccount) => {
+    if (!userProfile) return;
+    if (order.handlerUid && order.handlerUid !== userProfile.uid) {
+      throw new Error('Đơn hàng này đang được nhân sự khác xử lý với tài khoản riêng của họ.');
+    }
+
+    const myAccounts = getPersonalBankAccounts(bankAccounts, userProfile.uid, order.branchId).filter(
+      (b) => b.active
+    );
+    const bankToUse = chosenBank || myAccounts[0];
+    const updatePayload: Record<string, unknown> = {
+      handlerUid: userProfile.uid,
+      handlerName: userProfile.displayName,
+      updatedAt: serverTimestamp(),
+    };
+    if (bankToUse) {
+      updatePayload.handlerBankBin = bankToUse.bankBin;
+      updatePayload.handlerBankCode = bankToUse.bankCode;
+      updatePayload.handlerBankName = bankToUse.bankName;
+      updatePayload.handlerAccountNumber = bankToUse.accountNumber;
+      updatePayload.handlerAccountHolder = bankToUse.accountHolder;
+    }
+
+    try {
+      await updateDoc(doc(db, 'orders', order.id), updatePayload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    }
+  };
+
   const handleUpdateOrderStatus = async (
     order: Order,
     nextStatus: OrderStatus,
     markPaid?: boolean
   ) => {
+    if (!userProfile) return;
     const batch = writeBatch(db);
     const updatePayload: Record<string, unknown> = {
       status: nextStatus,
       updatedAt: serverTimestamp(),
     };
     if (markPaid) updatePayload.paymentStatus = 'paid';
+
+    // Bind current processor's personal bank account automatically when claiming an unclaimed order
+    if (!order.handlerUid) {
+      updatePayload.handlerUid = userProfile.uid;
+      updatePayload.handlerName = userProfile.displayName;
+      const myAccounts = getPersonalBankAccounts(bankAccounts, userProfile.uid, order.branchId).filter(
+        (b) => b.active
+      );
+      if (myAccounts[0]) {
+        updatePayload.handlerBankBin = myAccounts[0].bankBin;
+        updatePayload.handlerBankCode = myAccounts[0].bankCode;
+        updatePayload.handlerBankName = myAccounts[0].bankName;
+        updatePayload.handlerAccountNumber = myAccounts[0].accountNumber;
+        updatePayload.handlerAccountHolder = myAccounts[0].accountHolder;
+      }
+    }
 
     batch.update(doc(db, 'orders', order.id), updatePayload);
 
@@ -1168,11 +1266,119 @@ export default function App() {
     }
   };
 
+  // Strictly Personal Bank Account CRUD per Order Handler (uncontrollable by other Admins/Super Admin)
+  const handleAddBankAccount = async (
+    input: Omit<BankAccount, 'id' | 'ownerUid' | 'ownerName' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!userProfile) return;
+    const id = makeId('bank');
+    const cleanNumber = input.accountNumber.replace(/[^a-zA-Z0-9]/g, '').slice(0, 30);
+    const cleanHolder = (
+      normalizeVietQrText(input.accountHolder, 120).toUpperCase() || input.accountHolder.trim()
+    ).slice(0, 120);
+
+    try {
+      const batch = writeBatch(db);
+      if (input.isDefault) {
+        for (const existingAcc of bankAccounts) {
+          if (
+            existingAcc.ownerUid === userProfile.uid &&
+            existingAcc.isDefault &&
+            existingAcc.branchId === input.branchId
+          ) {
+            batch.update(doc(db, 'bankAccounts', existingAcc.id), {
+              isDefault: false,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+      batch.set(doc(db, 'bankAccounts', id), {
+        id,
+        ownerUid: userProfile.uid,
+        ownerName: userProfile.displayName,
+        bankBin: input.bankBin.replace(/\D/g, '').slice(0, 12),
+        bankCode: input.bankCode.trim().slice(0, 20),
+        bankName: input.bankName.trim().slice(0, 120),
+        accountNumber: cleanNumber,
+        accountHolder: cleanHolder,
+        branchId: input.branchId || 'all',
+        isDefault: input.isDefault,
+        active: input.active,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `bankAccounts/${id}`);
+    }
+  };
+
+  const handleUpdateBankAccount = async (
+    account: BankAccount,
+    updates: Pick<
+      BankAccount,
+      'bankBin' | 'bankCode' | 'bankName' | 'accountNumber' | 'accountHolder' | 'branchId' | 'isDefault' | 'active'
+    >
+  ) => {
+    if (!userProfile || account.ownerUid !== userProfile.uid) return;
+    const cleanNumber = updates.accountNumber.replace(/[^a-zA-Z0-9]/g, '').slice(0, 30);
+    const cleanHolder = (
+      normalizeVietQrText(updates.accountHolder, 120).toUpperCase() || updates.accountHolder.trim()
+    ).slice(0, 120);
+
+    try {
+      const batch = writeBatch(db);
+      if (updates.isDefault) {
+        for (const existingAcc of bankAccounts) {
+          if (
+            existingAcc.id !== account.id &&
+            existingAcc.ownerUid === userProfile.uid &&
+            existingAcc.isDefault &&
+            existingAcc.branchId === updates.branchId
+          ) {
+            batch.update(doc(db, 'bankAccounts', existingAcc.id), {
+              isDefault: false,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+      batch.update(doc(db, 'bankAccounts', account.id), {
+        ownerName: userProfile.displayName,
+        bankBin: updates.bankBin.replace(/\D/g, '').slice(0, 12),
+        bankCode: updates.bankCode.trim().slice(0, 20),
+        bankName: updates.bankName.trim().slice(0, 120),
+        accountNumber: cleanNumber,
+        accountHolder: cleanHolder,
+        branchId: updates.branchId || 'all',
+        isDefault: updates.isDefault,
+        active: updates.active,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `bankAccounts/${account.id}`);
+    }
+  };
+
+  const handleDeleteBankAccount = async (accountId: string) => {
+    if (!userProfile) return;
+    const target = bankAccounts.find((b) => b.id === accountId);
+    if (target && target.ownerUid !== userProfile.uid) return;
+    try {
+      await deleteDoc(doc(db, 'bankAccounts', accountId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `bankAccounts/${accountId}`);
+    }
+  };
+
   const handleForceCloudLocalSync = async () => {
     await Promise.all([
       saveLocalCollection('branches', branches),
       saveLocalCollection('products', products),
       saveLocalCollection('rewards', rewards),
+      saveLocalCollection('bankAccounts', bankAccounts),
       saveLocalCollection('orders', orders),
       saveLocalCollection('users', allUsers),
       saveLocalCollection('staffInvites', staffInvites),
@@ -1278,12 +1484,14 @@ export default function App() {
               branches={branches}
               products={products}
               rewards={rewards}
+              bankAccounts={bankAccounts}
               orders={orders}
               users={allUsers}
               staffInvites={staffInvites}
               promotions={promotions}
               isOnline={isOnline}
               onUpdateOrderStatus={handleUpdateOrderStatus}
+              onClaimOrderWithBank={handleClaimOrderWithBank}
               onApproveUserRole={handleApproveUserRole}
               onAddStaffInvite={handleAddStaffInvite}
               onUpdateStaffInvite={handleUpdateStaffInvite}
@@ -1296,6 +1504,9 @@ export default function App() {
               onUpdateProduct={handleUpdateProduct}
               onDeleteProduct={handleDeleteProduct}
               onToggleProductAvailable={handleToggleProductAvailable}
+              onAddBankAccount={handleAddBankAccount}
+              onUpdateBankAccount={handleUpdateBankAccount}
+              onDeleteBankAccount={handleDeleteBankAccount}
               onAddPromotion={handleAddPromotion}
               onOpenProductQr={(p) => setQrProduct(p)}
               onForceCloudLocalSync={handleForceCloudLocalSync}
@@ -1318,10 +1529,12 @@ export default function App() {
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         selectedBranch={selectedBranch}
+        bankAccounts={bankAccounts}
         userProfile={userProfile}
         promotions={promotions}
         unusedRedemptions={unusedRedemptions}
         initialPromoCode={appliedPromoCode}
+        onSavePersonalBank={handleAddBankAccount}
         onRequireLogin={() => {
           setIsCartOpen(false);
           setIsAuthOpen(true);
@@ -1332,7 +1545,10 @@ export default function App() {
       <QrPaymentModal
         product={qrProduct}
         branch={selectedBranch}
+        bankAccounts={bankAccounts}
+        currentUser={userProfile}
         isStaff={isStaffApproved}
+        onSavePersonalBank={handleAddBankAccount}
         onClose={() => setQrProduct(null)}
         onQuickPayOrder={handleQuickProductQrOrder}
       />

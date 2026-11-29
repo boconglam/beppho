@@ -19,6 +19,7 @@ import {
   Download,
   FileSpreadsheet,
   HardDrive,
+  Landmark,
   Pencil,
   Plus,
   QrCode,
@@ -30,8 +31,10 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   ApprovalStatus,
+  BankAccount,
   Branch,
   Order,
   OrderStatus,
@@ -51,18 +54,27 @@ import {
 import { exportBusinessReportExcel } from '../lib/excelExport';
 import { LocalSyncStats, exportLocalBackupJson, getLocalSyncStats } from '../lib/localSync';
 import { DISH_IMAGE_PRESETS, matchSmartDishVisual } from '../lib/smartDishImage';
+import {
+  VIETNAM_BANKS,
+  buildVietQrPayload,
+  findVietnamBankByBin,
+  getPersonalBankAccounts,
+  normalizeVietQrText,
+} from '../lib/vietnamBanks';
 
 interface AdminDashboardProps {
   currentUser: UserProfile;
   branches: Branch[];
   products: Product[];
   rewards: Reward[];
+  bankAccounts: BankAccount[];
   orders: Order[];
   users: UserProfile[];
   staffInvites: StaffInvite[];
   promotions: Promotion[];
   isOnline: boolean;
   onUpdateOrderStatus: (order: Order, nextStatus: OrderStatus, markPaid?: boolean) => Promise<void>;
+  onClaimOrderWithBank: (order: Order, chosenBank?: BankAccount) => Promise<void>;
   onApproveUserRole: (uid: string, role: UserRole, status: ApprovalStatus, branchId: string) => Promise<void>;
   onAddStaffInvite: (invite: {
     email: string;
@@ -84,6 +96,17 @@ interface AdminDashboardProps {
   ) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
   onToggleProductAvailable: (product: Product) => Promise<void>;
+  onAddBankAccount: (
+    account: Omit<BankAccount, 'id' | 'ownerUid' | 'ownerName' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  onUpdateBankAccount: (
+    account: BankAccount,
+    updates: Pick<
+      BankAccount,
+      'bankBin' | 'bankCode' | 'bankName' | 'accountNumber' | 'accountHolder' | 'branchId' | 'isDefault' | 'active'
+    >
+  ) => Promise<void>;
+  onDeleteBankAccount: (accountId: string) => Promise<void>;
   onAddPromotion: (promo: {
     title: string;
     message: string;
@@ -103,12 +126,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentUser,
   branches,
   products,
+  bankAccounts,
   orders,
   users,
   staffInvites,
   promotions,
   isOnline,
   onUpdateOrderStatus,
+  onClaimOrderWithBank,
   onApproveUserRole,
   onAddStaffInvite,
   onUpdateStaffInvite,
@@ -121,6 +146,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateProduct,
   onDeleteProduct,
   onToggleProductAvailable,
+  onAddBankAccount,
+  onUpdateBankAccount,
+  onDeleteBankAccount,
   onAddPromotion,
   onOpenProductQr,
   onForceCloudLocalSync,
@@ -174,9 +202,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [promoAutoNotify, setPromoAutoNotify] = useState(true);
   const [actionToast, setActionToast] = useState('');
 
+  // Personal Bank Account (VietQR) management state — strictly isolated to currentUser.uid
+  const [bankSearch, setBankSearch] = useState('');
+  const [selectedBankBin, setSelectedBankBin] = useState(VIETNAM_BANKS[0].bin);
+  const [bankAccNumber, setBankAccNumber] = useState('');
+  const [bankAccHolder, setBankAccHolder] = useState('');
+  const [bankBranchId, setBankBranchId] = useState('all');
+  const [bankIsDefault, setBankIsDefault] = useState(false);
+  const [editingBank, setEditingBank] = useState<BankAccount | null>(null);
+  const [confirmDeleteBankId, setConfirmDeleteBankId] = useState<string | null>(null);
+  const [orderQrPreview, setOrderQrPreview] = useState<Order | null>(null);
+
+  const myBankAccounts = useMemo(
+    () => getPersonalBankAccounts(bankAccounts, currentUser.uid),
+    [bankAccounts, currentUser.uid]
+  );
+
+  const myActiveBankAccounts = useMemo(
+    () => myBankAccounts.filter((b) => b.active),
+    [myBankAccounts]
+  );
+
   useEffect(() => {
     void getLocalSyncStats().then(setSyncStats);
-  }, [orders.length, users.length, products.length, branches.length]);
+  }, [orders.length, users.length, products.length, branches.length, bankAccounts.length]);
 
   useEffect(() => {
     if (!inviteBranchId && branches[0]?.id) {
@@ -454,6 +503,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? 'Đã phát hành ưu đãi và gửi thông báo tự động tới khách hàng.'
         : 'Đã lưu chương trình ưu đãi.'
     );
+  };
+
+  const filteredVietnamBanks = useMemo(() => {
+    const q = normalizeVietQrText(bankSearch, 60).toLowerCase();
+    if (!q) return VIETNAM_BANKS;
+    return VIETNAM_BANKS.filter(
+      (b) =>
+        b.shortName.toLowerCase().includes(q) ||
+        b.code.toLowerCase().includes(q) ||
+        normalizeVietQrText(b.fullName, 120).toLowerCase().includes(q) ||
+        b.bin.includes(q)
+    );
+  }, [bankSearch]);
+
+  const handleCreateBankAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNum = bankAccNumber.replace(/[^a-zA-Z0-9]/g, '');
+    if (cleanNum.length < 4) {
+      showToast('Số tài khoản cần tối thiểu 4 ký tự chữ/số.');
+      return;
+    }
+    if (bankAccHolder.trim().length < 2) {
+      showToast('Vui lòng nhập tên chủ tài khoản ngân hàng.');
+      return;
+    }
+    const bankMeta = findVietnamBankByBin(selectedBankBin) || VIETNAM_BANKS[0];
+    await onAddBankAccount({
+      bankBin: bankMeta.bin,
+      bankCode: bankMeta.code,
+      bankName: bankMeta.shortName,
+      accountNumber: cleanNum,
+      accountHolder: bankAccHolder.trim(),
+      branchId: bankBranchId || 'all',
+      isDefault: bankIsDefault || myBankAccounts.length === 0,
+      active: true,
+    });
+    setBankAccNumber('');
+    setBankAccHolder('');
+    setBankIsDefault(false);
+    showToast(`Đã thêm tài khoản cá nhân ${bankMeta.shortName} (${cleanNum}) để nhận QR đơn hàng bạn xử lý.`);
+  };
+
+  const handleSaveBankEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBank) return;
+    const cleanNum = editingBank.accountNumber.replace(/[^a-zA-Z0-9]/g, '');
+    if (cleanNum.length < 4 || editingBank.accountHolder.trim().length < 2) {
+      showToast('Số tài khoản (>= 4 ký tự) và tên chủ tài khoản không hợp lệ.');
+      return;
+    }
+    const bankMeta = findVietnamBankByBin(editingBank.bankBin) || VIETNAM_BANKS[0];
+    await onUpdateBankAccount(editingBank, {
+      bankBin: bankMeta.bin,
+      bankCode: bankMeta.code,
+      bankName: bankMeta.shortName,
+      accountNumber: cleanNum,
+      accountHolder: editingBank.accountHolder.trim(),
+      branchId: editingBank.branchId || 'all',
+      isDefault: editingBank.isDefault,
+      active: editingBank.active,
+    });
+    setEditingBank(null);
+    showToast('Đã cập nhật tài khoản ngân hàng VietQR.');
   };
 
   const handleSyncNow = async () => {
@@ -745,123 +857,623 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* 2. REAL-TIME ORDERS & CASHIER POS */}
+      {/* 2. REAL-TIME ORDERS, HANDLER ATTRIBUTION & PERSONAL VIETQR */}
       {section === 'orders' && (
-        <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-zinc-950">Danh sách đơn hàng trực tiếp</h2>
-              <p className="text-xs text-zinc-500">Xác nhận thu tiền QR, cập nhật giao hàng và tự động cộng điểm thưởng</p>
+        <div className="space-y-6">
+          {/* Personal Handler Bank Accounts — Strictly Private Per Handler (No Admin/Super Admin Override) */}
+          <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-100 pb-4">
+              <div className="flex items-center gap-2">
+                <Landmark className="w-5 h-5 text-[#0F766E] shrink-0" />
+                <div>
+                  <h2 className="text-base font-semibold text-zinc-950">
+                    Ngân hàng &amp; Số tài khoản cá nhân nhận QR (Độc lập theo người xử lý)
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Chọn ngân hàng tại Việt Nam và nhập STK cá nhân của riêng bạn ({currentUser.displayName}). Đơn nào bạn nhận xử lý sẽ dùng đúng STK của bạn; quản trị viên hay chủ cửa hàng không thấy và không can thiệp được.
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-medium text-zinc-500 shrink-0">
+                Tài khoản của bạn: {myBankAccounts.length}
+              </span>
             </div>
-            <select
-              value={orderStatusFilter}
-              onChange={(e) => setOrderStatusFilter(e.target.value as 'all' | OrderStatus)}
-              className="px-3 py-2 border border-zinc-200 rounded-lg text-xs sm:text-sm bg-white min-h-[40px]"
-            >
-              <option value="all">Tất cả trạng thái</option>
-              <option value="pending">Chờ xác nhận</option>
-              <option value="preparing">Đang chuẩn bị</option>
-              <option value="delivering">Đang giao hàng</option>
-              <option value="completed">Hoàn thành</option>
-              <option value="cancelled">Đã hủy</option>
-            </select>
-          </div>
 
-          {activeOrdersForQueue.length === 0 ? (
-            <p className="py-10 text-center text-sm text-zinc-500">Chưa có đơn hàng nào trong bộ lọc này.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-zinc-200 text-xs text-zinc-500">
-                    <th className="py-3 pr-4 font-medium">Mã đơn / Thời gian</th>
-                    <th className="py-3 pr-4 font-medium">Khách hàng &amp; Cơ sở</th>
-                    <th className="py-3 pr-4 font-medium">Món đặt</th>
-                    <th className="py-3 pr-4 font-medium text-right">Tổng tiền</th>
-                    <th className="py-3 pr-4 font-medium">Trạng thái</th>
-                    <th className="py-3 font-medium text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {activeOrdersForQueue.map((order) => (
-                    <tr key={order.id} className="hover:bg-zinc-50/70">
-                      <td className="py-3.5 pr-4 align-top">
-                        <p className="font-mono font-semibold text-zinc-950 text-xs">{order.orderCode}</p>
-                        <p className="text-xs text-zinc-500 mt-0.5">
-                          {toJsDate(order.createdAt).toLocaleString('vi-VN')}
-                        </p>
-                      </td>
-                      <td className="py-3.5 pr-4 align-top">
-                        <p className="font-medium text-zinc-900">{order.customerName}</p>
-                        <p className="text-xs text-zinc-500">{order.customerPhone} · {order.branchName}</p>
-                      </td>
-                      <td className="py-3.5 pr-4 align-top text-xs text-zinc-700 max-w-[240px]">
-                        {order.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}
-                      </td>
-                      <td className="py-3.5 pr-4 align-top text-right">
-                        <p className="font-mono-tabular font-semibold text-zinc-950">
-                          {formatVND(order.totalAmount)}
-                        </p>
-                        <p className="text-xs text-zinc-500">
-                          {order.paymentMethod === 'qr' ? 'QR' : 'COD'} ·{' '}
-                          {order.paymentStatus === 'paid' ? 'Đã thu' : 'Chưa thu'}
-                        </p>
-                      </td>
-                      <td className="py-3.5 pr-4 align-top text-xs font-medium text-zinc-800">
-                        {getStatusLabel(order.status)}
-                      </td>
-                      <td className="py-3.5 align-top text-right">
-                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                          {order.paymentStatus === 'pending' && order.status !== 'cancelled' && (
-                            <button
-                              type="button"
-                              onClick={() => void onUpdateOrderStatus(order, order.status, true)}
-                              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium hover:bg-zinc-100 min-h-[34px]"
-                            >
-                              Xác nhận thu tiền
-                            </button>
-                          )}
-                          {order.status === 'pending' && (
-                            <button
-                              type="button"
-                              onClick={() => void onUpdateOrderStatus(order, 'preparing')}
-                              className="px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium hover:bg-zinc-800 min-h-[34px]"
-                            >
-                              Nhận bếp
-                            </button>
-                          )}
-                          {order.status === 'preparing' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Left: Create or Edit MY Personal Bank Account */}
+              <div className="lg:col-span-5">
+                {editingBank ? (
+                  <form
+                    onSubmit={handleSaveBankEdit}
+                    className="space-y-3 bg-[#FAFAFA] p-4 rounded-xl border border-zinc-200"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-900">
+                        Chỉnh sửa tài khoản cá nhân của bạn
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingBank(null)}
+                        className="text-xs text-zinc-500 hover:text-zinc-900"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-zinc-600">Ngân hàng Việt Nam</span>
+                      <select
+                        value={editingBank.bankBin}
+                        onChange={(e) => {
+                          const meta = findVietnamBankByBin(e.target.value) || VIETNAM_BANKS[0];
+                          setEditingBank({
+                            ...editingBank,
+                            bankBin: meta.bin,
+                            bankCode: meta.code,
+                            bankName: meta.shortName,
+                          });
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm min-h-[40px]"
+                      >
+                        {VIETNAM_BANKS.map((b) => (
+                          <option key={b.bin} value={b.bin}>
+                            {b.shortName} ({b.code}) — BIN {b.bin}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-zinc-600">Số tài khoản</span>
+                      <input
+                        type="text"
+                        required
+                        minLength={4}
+                        maxLength={30}
+                        value={editingBank.accountNumber}
+                        onChange={(e) =>
+                          setEditingBank({
+                            ...editingBank,
+                            accountNumber: e.target.value.replace(/[^a-zA-Z0-9]/g, ''),
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm font-mono min-h-[40px]"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-zinc-600">Chủ tài khoản</span>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={120}
+                        value={editingBank.accountHolder}
+                        onChange={(e) =>
+                          setEditingBank({ ...editingBank, accountHolder: e.target.value })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm uppercase min-h-[40px]"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-zinc-600">Áp dụng cho cơ sở</span>
+                      <select
+                        value={editingBank.branchId}
+                        onChange={(e) =>
+                          setEditingBank({ ...editingBank, branchId: e.target.value })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm min-h-[40px]"
+                      >
+                        <option value="all">Tất cả cơ sở</option>
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingBank.isDefault}
+                        onChange={(e) =>
+                          setEditingBank({ ...editingBank, isDefault: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-[#0F766E]"
+                      />
+                      <span>Đặt làm tài khoản mặc định của bạn</span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-[#0F766E] text-white text-sm font-medium hover:bg-[#0D625B]"
+                    >
+                      Lưu tài khoản ngân hàng
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleCreateBankAccount} className="space-y-3">
+                    <input
+                      type="search"
+                      value={bankSearch}
+                      onChange={(e) => setBankSearch(e.target.value)}
+                      placeholder="Tìm nhanh ngân hàng (VCB, Techcombank, MB, ACB...)"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm min-h-[40px]"
+                    />
+
+                    <select
+                      aria-label="Chọn ngân hàng Việt Nam"
+                      value={selectedBankBin}
+                      onChange={(e) => setSelectedBankBin(e.target.value)}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm bg-white min-h-[42px]"
+                    >
+                      {filteredVietnamBanks.length === 0 ? (
+                        <option value={selectedBankBin}>Không tìm thấy ngân hàng khớp từ khóa</option>
+                      ) : (
+                        filteredVietnamBanks.map((b) => (
+                          <option key={b.bin} value={b.bin}>
+                            {b.shortName} ({b.code}) — {b.fullName}
+                          </option>
+                        ))
+                      )}
+                    </select>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        required
+                        minLength={4}
+                        maxLength={30}
+                        placeholder="Số tài khoản của bạn"
+                        value={bankAccNumber}
+                        onChange={(e) =>
+                          setBankAccNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))
+                        }
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm font-mono min-h-[42px]"
+                      />
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={120}
+                        placeholder="Tên chủ tài khoản"
+                        value={bankAccHolder}
+                        onChange={(e) => setBankAccHolder(e.target.value)}
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm uppercase min-h-[42px]"
+                      />
+                    </div>
+
+                    <select
+                      aria-label="Áp dụng cho cơ sở"
+                      value={bankBranchId}
+                      onChange={(e) => setBankBranchId(e.target.value)}
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm bg-white min-h-[42px]"
+                    >
+                      <option value="all">Áp dụng cho tất cả cơ sở</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          Chỉ cơ sở: {b.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bankIsDefault}
+                        onChange={(e) => setBankIsDefault(e.target.checked)}
+                        className="w-4 h-4 accent-[#0F766E]"
+                      />
+                      <span>Đặt làm tài khoản mặc định khi bạn xử lý đơn</span>
+                    </label>
+
+                    {bankAccNumber.trim().length >= 4 && (
+                      <div className="bg-[#FAFAFA] border border-zinc-200 rounded-xl p-3 flex items-center gap-3">
+                        <div className="bg-white p-1.5 rounded-lg border border-zinc-200 shrink-0">
+                          <QRCodeSVG
+                            value={buildVietQrPayload({
+                              bankBin: selectedBankBin,
+                              accountNumber: bankAccNumber,
+                              amount: 50000,
+                              description: 'BEPPHO TEST QR',
+                            })}
+                            size={68}
+                            level="M"
+                          />
+                        </div>
+                        <div className="min-w-0 text-xs space-y-0.5">
+                          <p className="font-semibold text-zinc-900 truncate">
+                            Xem trước mã VietQR ({findVietnamBankByBin(selectedBankBin)?.shortName})
+                          </p>
+                          <p className="font-mono text-zinc-700 truncate">{bankAccNumber}</p>
+                          <p className="text-[11px] text-zinc-500 truncate">
+                            {(normalizeVietQrText(bankAccHolder, 40) || 'CHU TAI KHOAN').toUpperCase()} · 50.000 đ
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-[#0F766E] text-white text-sm font-medium hover:bg-[#0D625B] flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Thêm tài khoản ngân hàng cá nhân</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* Right: Strictly MY Own Bank Accounts */}
+              <div className="lg:col-span-7 divide-y divide-zinc-100 max-h-[380px] overflow-y-auto">
+                {myBankAccounts.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-zinc-500">
+                    Bạn chưa cấu hình tài khoản ngân hàng cá nhân nào. Hãy chọn ngân hàng và nhập STK cá nhân của bạn ở biểu mẫu bên cạnh để nhận QR khi xử lý đơn hàng.
+                  </p>
+                ) : (
+                  myBankAccounts.map((acc) => {
+                    const meta = findVietnamBankByBin(acc.bankBin);
+                    const scopeName =
+                      acc.branchId === 'all'
+                        ? 'Tất cả cơ sở'
+                        : branches.find((b) => b.id === acc.branchId)?.name || acc.branchId;
+                    return (
+                      <div
+                        key={acc.id}
+                        className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: meta?.accentColor || '#0F766E' }}
+                            />
+                            <p className="text-sm font-semibold text-zinc-950">
+                              {acc.bankName} ({acc.bankCode})
+                            </p>
+                            {acc.isDefault && (
+                              <span className="text-[11px] font-medium text-[#0F766E]">
+                                · Mặc định của bạn
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-mono text-zinc-800">
+                            STK: {acc.accountNumber} · {acc.accountHolder}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">
+                            NAPAS BIN: {acc.bankBin} · Phạm vi: {scopeName}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                          {!acc.isDefault && (
                             <button
                               type="button"
                               onClick={() =>
-                                void onUpdateOrderStatus(
-                                  order,
-                                  order.orderType === 'delivery' ? 'delivering' : 'completed',
-                                  order.orderType !== 'delivery'
+                                void onUpdateBankAccount(acc, {
+                                  bankBin: acc.bankBin,
+                                  bankCode: acc.bankCode,
+                                  bankName: acc.bankName,
+                                  accountNumber: acc.accountNumber,
+                                  accountHolder: acc.accountHolder,
+                                  branchId: acc.branchId,
+                                  isDefault: true,
+                                  active: true,
+                                }).then(() =>
+                                  showToast(`Đã đặt ${acc.bankName} làm tài khoản QR mặc định của bạn.`)
                                 )
                               }
-                              className="px-2.5 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-medium hover:bg-[#0D625B] min-h-[34px]"
+                              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50 min-h-[34px]"
                             >
-                              {order.orderType === 'delivery' ? 'Giao hàng' : 'Hoàn thành'}
+                              Đặt mặc định
                             </button>
                           )}
-                          {order.status === 'delivering' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteBankId(null);
+                              setEditingBank({ ...acc });
+                            }}
+                            aria-label={`Sửa tài khoản ${acc.bankName}`}
+                            className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50 min-h-[34px]"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onUpdateBankAccount(acc, {
+                                bankBin: acc.bankBin,
+                                bankCode: acc.bankCode,
+                                bankName: acc.bankName,
+                                accountNumber: acc.accountNumber,
+                                accountHolder: acc.accountHolder,
+                                branchId: acc.branchId,
+                                isDefault: acc.isDefault,
+                                active: !acc.active,
+                              })
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium min-h-[34px] ${
+                              acc.active
+                                ? 'border-emerald-200 text-emerald-700 bg-emerald-50'
+                                : 'border-zinc-200 text-zinc-500 bg-zinc-50'
+                            }`}
+                          >
+                            {acc.active ? 'Đang bật' : 'Tạm ẩn'}
+                          </button>
+                          {confirmDeleteBankId === acc.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void onDeleteBankAccount(acc.id).then(() => {
+                                    if (editingBank?.id === acc.id) setEditingBank(null);
+                                    setConfirmDeleteBankId(null);
+                                    showToast(`Đã xóa tài khoản ${acc.bankName}.`);
+                                  });
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium min-h-[34px]"
+                              >
+                                Xác nhận xóa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteBankId(null)}
+                                className="px-2 py-1.5 rounded-lg border border-zinc-200 text-xs text-zinc-600 min-h-[34px]"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => void onUpdateOrderStatus(order, 'completed', true)}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-medium hover:bg-[#0D625B] min-h-[34px]"
+                              onClick={() => setConfirmDeleteBankId(acc.id)}
+                              aria-label={`Xóa tài khoản ${acc.bankName}`}
+                              className="p-2 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 min-h-[34px]"
                             >
-                              Hoàn tất &amp; Cộng điểm
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
-          )}
+          </div>
+
+          <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-950">Danh sách đơn hàng trực tiếp</h2>
+                <p className="text-xs text-zinc-500">
+                  Ai trực tiếp nhận xử lý đơn hàng sẽ sử dụng tài khoản ngân hàng cá nhân của chính người đó cho mã QR thanh toán.
+                </p>
+              </div>
+              <select
+                value={orderStatusFilter}
+                onChange={(e) => setOrderStatusFilter(e.target.value as 'all' | OrderStatus)}
+                className="px-3 py-2 border border-zinc-200 rounded-lg text-xs sm:text-sm bg-white min-h-[40px]"
+              >
+                <option value="all">Tất cả trạng thái</option>
+                <option value="pending">Chờ xác nhận</option>
+                <option value="preparing">Đang chuẩn bị</option>
+                <option value="delivering">Đang giao hàng</option>
+                <option value="completed">Hoàn thành</option>
+                <option value="cancelled">Đã hủy</option>
+              </select>
+            </div>
+
+            {activeOrdersForQueue.length === 0 ? (
+              <p className="py-10 text-center text-sm text-zinc-500">Chưa có đơn hàng nào trong bộ lọc này.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-xs text-zinc-500">
+                      <th className="py-3 pr-4 font-medium">Mã đơn / Thời gian</th>
+                      <th className="py-3 pr-4 font-medium">Khách hàng &amp; Cơ sở</th>
+                      <th className="py-3 pr-4 font-medium">Món đặt</th>
+                      <th className="py-3 pr-4 font-medium">Người xử lý &amp; QR</th>
+                      <th className="py-3 pr-4 font-medium text-right">Tổng tiền</th>
+                      <th className="py-3 pr-4 font-medium">Trạng thái</th>
+                      <th className="py-3 font-medium text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {activeOrdersForQueue.map((order) => {
+                      const isUnclaimed = !order.handlerUid;
+                      const isMine = order.handlerUid === currentUser.uid;
+                      const isLockedByOther = Boolean(order.handlerUid && order.handlerUid !== currentUser.uid);
+                      const hasHandlerQr = Boolean(order.handlerBankBin && order.handlerAccountNumber);
+                      const matchingMyBank = myActiveBankAccounts.find(
+                        (b) =>
+                          b.bankBin === order.handlerBankBin &&
+                          b.accountNumber === order.handlerAccountNumber
+                      );
+
+                      return (
+                        <tr key={order.id} className="hover:bg-zinc-50/70">
+                          <td className="py-3.5 pr-4 align-top">
+                            <p className="font-mono font-semibold text-zinc-950 text-xs">{order.orderCode}</p>
+                            <p className="text-xs text-zinc-500 mt-0.5">
+                              {toJsDate(order.createdAt).toLocaleString('vi-VN')}
+                            </p>
+                          </td>
+                          <td className="py-3.5 pr-4 align-top">
+                            <p className="font-medium text-zinc-900">{order.customerName}</p>
+                            <p className="text-xs text-zinc-500">{order.customerPhone} · {order.branchName}</p>
+                          </td>
+                          <td className="py-3.5 pr-4 align-top text-xs text-zinc-700 max-w-[220px]">
+                            {order.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}
+                          </td>
+                          <td className="py-3.5 pr-4 align-top min-w-[200px]">
+                            {isUnclaimed && (
+                              <div className="space-y-1.5">
+                                <p className="text-xs text-zinc-500">Chưa nhận xử lý</p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onClaimOrderWithBank(order, myActiveBankAccounts[0])
+                                      .then(() => {
+                                        if (myActiveBankAccounts[0]) {
+                                          showToast(
+                                            `Đã nhận đơn ${order.orderCode} với tài khoản ${myActiveBankAccounts[0].bankName}.`
+                                          );
+                                        } else {
+                                          showToast(
+                                            `Đã nhận đơn ${order.orderCode}. Hãy thêm tài khoản ngân hàng cá nhân ở trên để hiện mã QR.`
+                                          );
+                                        }
+                                      })
+                                      .catch((err) => showToast(err instanceof Error ? err.message : 'Không thể nhận đơn.'))
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#0F766E]/10 text-[#0F766E] border border-[#0F766E]/30 text-xs font-medium hover:bg-[#0F766E]/15 min-h-[32px]"
+                                >
+                                  Nhận xử lý (QR của tôi)
+                                </button>
+                              </div>
+                            )}
+
+                            {isMine && (
+                              <div className="space-y-1.5">
+                                <p className="text-xs font-semibold text-[#0F766E]">
+                                  Bạn xử lý ({order.handlerName || currentUser.displayName})
+                                </p>
+                                {hasHandlerQr ? (
+                                  <p className="text-[11px] font-mono text-zinc-700">
+                                    {order.handlerBankName} · {order.handlerAccountNumber}
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] text-amber-700">
+                                    Chưa gắn tài khoản ngân hàng cá nhân
+                                  </p>
+                                )}
+                                {myActiveBankAccounts.length > 0 && order.status !== 'completed' && order.status !== 'cancelled' && (
+                                  <select
+                                    aria-label={`Chọn tài khoản cá nhân cho đơn ${order.orderCode}`}
+                                    value={matchingMyBank?.id || ''}
+                                    onChange={(e) => {
+                                      const chosen = myActiveBankAccounts.find((b) => b.id === e.target.value);
+                                      if (chosen) {
+                                        void onClaimOrderWithBank(order, chosen)
+                                          .then(() => showToast(`Đã gán QR ${chosen.bankName} cho đơn ${order.orderCode}.`))
+                                          .catch((err) => showToast(err instanceof Error ? err.message : 'Không thể đổi tài khoản.'));
+                                      }
+                                    }}
+                                    className="w-full max-w-[210px] px-2 py-1 border border-zinc-200 rounded-md text-[11px] bg-white"
+                                  >
+                                    {!matchingMyBank && <option value="">-- Chọn STK cá nhân --</option>}
+                                    {myActiveBankAccounts.map((b) => (
+                                      <option key={b.id} value={b.id}>
+                                        {b.bankName} · {b.accountNumber}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                                {hasHandlerQr && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOrderQrPreview(order)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-zinc-200 bg-white text-[11px] font-medium text-zinc-800 hover:bg-zinc-50"
+                                  >
+                                    <QrCode className="w-3 h-3 text-[#0F766E]" />
+                                    <span>Xem QR thu tiền</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {isLockedByOther && (
+                              <div className="space-y-0.5">
+                                <p className="text-xs font-medium text-zinc-800">
+                                  Người xử lý: {order.handlerName || 'Nhân sự khác'}
+                                </p>
+                                <p className="text-[11px] font-mono text-zinc-500">
+                                  {order.handlerBankName && order.handlerAccountNumber
+                                    ? `${order.handlerBankName} · ••••${order.handlerAccountNumber.slice(-4)}`
+                                    : 'Tài khoản cá nhân riêng (độc lập)'}
+                                </p>
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 pr-4 align-top text-right">
+                            <p className="font-mono-tabular font-semibold text-zinc-950">
+                              {formatVND(order.totalAmount)}
+                            </p>
+                            <p className="text-xs text-zinc-500">
+                              {order.paymentMethod === 'qr' ? 'QR' : 'COD'} ·{' '}
+                              {order.paymentStatus === 'paid' ? 'Đã thu' : 'Chưa thu'}
+                            </p>
+                          </td>
+                          <td className="py-3.5 pr-4 align-top text-xs font-medium text-zinc-800">
+                            {getStatusLabel(order.status)}
+                          </td>
+                          <td className="py-3.5 align-top text-right">
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                              {order.paymentStatus === 'pending' && order.status !== 'cancelled' && (
+                                <button
+                                  type="button"
+                                  disabled={isLockedByOther}
+                                  title={isLockedByOther ? 'Đơn do nhân sự khác xử lý' : undefined}
+                                  onClick={() => void onUpdateOrderStatus(order, order.status, true)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium hover:bg-zinc-100 disabled:opacity-45 disabled:cursor-not-allowed min-h-[34px]"
+                                >
+                                  Xác nhận thu tiền
+                                </button>
+                              )}
+                              {order.status === 'pending' && (
+                                <button
+                                  type="button"
+                                  disabled={isLockedByOther}
+                                  title={isLockedByOther ? 'Đơn do nhân sự khác xử lý' : undefined}
+                                  onClick={() => void onUpdateOrderStatus(order, 'preparing')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed min-h-[34px]"
+                                >
+                                  Nhận bếp
+                                </button>
+                              )}
+                              {order.status === 'preparing' && (
+                                <button
+                                  type="button"
+                                  disabled={isLockedByOther}
+                                  title={isLockedByOther ? 'Đơn do nhân sự khác xử lý' : undefined}
+                                  onClick={() =>
+                                    void onUpdateOrderStatus(
+                                      order,
+                                      order.orderType === 'delivery' ? 'delivering' : 'completed',
+                                      order.orderType !== 'delivery'
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-medium hover:bg-[#0D625B] disabled:opacity-45 disabled:cursor-not-allowed min-h-[34px]"
+                                >
+                                  {order.orderType === 'delivery' ? 'Giao hàng' : 'Hoàn thành'}
+                                </button>
+                              )}
+                              {order.status === 'delivering' && (
+                                <button
+                                  type="button"
+                                  disabled={isLockedByOther}
+                                  title={isLockedByOther ? 'Đơn do nhân sự khác xử lý' : undefined}
+                                  onClick={() => void onUpdateOrderStatus(order, 'completed', true)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-medium hover:bg-[#0D625B] disabled:opacity-45 disabled:cursor-not-allowed min-h-[34px]"
+                                >
+                                  Hoàn tất &amp; Cộng điểm
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1992,6 +2604,93 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Hỗ trợ xuất báo cáo Excel (.xlsx) và JSON dự phòng.
               </p>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Order Handler Personal VietQR Preview Modal */}
+      {orderQrPreview && orderQrPreview.handlerBankBin && orderQrPreview.handlerAccountNumber && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 backdrop-blur-xs p-4"
+          onClick={() => setOrderQrPreview(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-white rounded-2xl border border-zinc-200 p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-zinc-950">
+                  Mã VietQR nhận tiền đơn {orderQrPreview.orderCode}
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Người xử lý: {orderQrPreview.handlerName || currentUser.displayName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderQrPreview(null)}
+                aria-label="Đóng mã QR đơn hàng"
+                className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center justify-center bg-[#FAFAFA] border border-zinc-200 rounded-xl p-5 space-y-2.5">
+              <div className="bg-white p-3 rounded-xl border border-zinc-200">
+                <QRCodeSVG
+                  value={buildVietQrPayload({
+                    bankBin: orderQrPreview.handlerBankBin,
+                    accountNumber: orderQrPreview.handlerAccountNumber,
+                    amount: orderQrPreview.totalAmount,
+                    description: `BEPPHO ${orderQrPreview.orderCode}`,
+                  })}
+                  size={184}
+                  level="M"
+                />
+              </div>
+              <p className="font-mono-tabular text-lg font-bold text-[#0F766E]">
+                {formatVND(orderQrPreview.totalAmount)}
+              </p>
+            </div>
+
+            <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-3 text-xs space-y-1">
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-500">Ngân hàng</span>
+                <span className="font-semibold text-zinc-900">
+                  {orderQrPreview.handlerBankName} ({orderQrPreview.handlerBankCode})
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-500">Số tài khoản</span>
+                <span className="font-mono font-semibold text-zinc-950">
+                  {orderQrPreview.handlerAccountNumber}
+                </span>
+              </div>
+              {orderQrPreview.handlerAccountHolder && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-500">Chủ tài khoản</span>
+                  <span className="font-semibold text-zinc-900">
+                    {orderQrPreview.handlerAccountHolder}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-zinc-500">Nội dung CK</span>
+                <span className="font-mono text-zinc-800">
+                  BEPPHO {orderQrPreview.orderCode}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOrderQrPreview(null)}
+              className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm font-medium hover:bg-zinc-800"
+            >
+              Đóng
+            </button>
           </div>
         </div>
       )}

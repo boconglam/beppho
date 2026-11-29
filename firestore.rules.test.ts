@@ -13,5 +13,8 @@ export const dirtyDozenPayloads = [
   { name: '9. Client Timestamp Forgery', path: 'orders/ord3', op: 'create', payload: { createdAt: '2020-01-01T00:00:00Z' }, expected: 'PERMISSION_DENIED' },
   { name: '10. ID Poisoning', path: `products/${'a'.repeat(500)}`, op: 'create', expected: 'PERMISSION_DENIED' },
   { name: '11. Unauthorized Promo Dispatch', path: 'promotions/promo1', op: 'create', auth: { uid: 'cust1' }, expected: 'PERMISSION_DENIED' },
-  { name: '12. Customer Impersonation Order', path: 'orders/ord4', op: 'create', auth: { uid: 'attacker' }, payload: { userId: 'victim' }, expected: 'PERMISSION_DENIED' }
+  { name: '12. Customer Impersonation Order', path: 'orders/ord4', op: 'create', auth: { uid: 'attacker' }, payload: { userId: 'victim' }, expected: 'PERMISSION_DENIED' },
+  { name: '13. Cross-Owner Bank Account Tampering (Even Super Admin Blocked)', path: 'bankAccounts/staff_bank_1', op: 'update', auth: { uid: 'super_admin_uid', email: 'boconglam@gmail.com', email_verified: true }, payload: { accountNumber: '00001111' }, expected: 'PERMISSION_DENIED' }
 ];
+
+

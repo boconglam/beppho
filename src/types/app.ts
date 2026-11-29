@@ -126,6 +126,13 @@ export interface Order {
   paymentStatus: PaymentStatus;
   status: OrderStatus;
   note?: string;
+  handlerUid?: string;
+  handlerName?: string;
+  handlerBankBin?: string;
+  handlerBankCode?: string;
+  handlerBankName?: string;
+  handlerAccountNumber?: string;
+  handlerAccountHolder?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -168,6 +175,22 @@ export interface AppNotification {
   targetAudience: 'all' | 'loyalty' | 'vip';
   createdBy: string;
   createdAt?: unknown;
+}
+
+export interface BankAccount {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  bankBin: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  branchId: string;
+  isDefault: boolean;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface CartItem {
