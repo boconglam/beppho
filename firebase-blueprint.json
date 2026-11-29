@@ -1,0 +1,237 @@
+{
+  "entities": {
+    "Branch": {
+      "title": "Branch",
+      "description": "Cơ sở kinh doanh ăn uống thuộc chuỗi cửa hàng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 250 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "openHours": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "address", "phone", "openHours", "status", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Sản phẩm món ăn hoặc đồ uống có mã QR thanh toán riêng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Món chính", "Đồ uống", "Tráng miệng", "Combo"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "price": { "type": "number" },
+        "pointsReward": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "qrPayload": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "isAvailable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "name", "category", "description", "price", "pointsReward", "qrPayload", "isAvailable", "createdAt", "updatedAt"]
+    },
+    "Reward": {
+      "title": "Reward",
+      "description": "Quà tặng và voucher đổi từ điểm tích lũy khách hàng thân thiết.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "pointsCost": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "type": { "type": "string", "enum": ["voucher", "free_item"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "pointsCost", "discountAmount", "type", "active", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Hồ sơ người dùng, vai trò phân quyền và điểm khách hàng thân thiết.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 250 },
+        "provider": { "type": "string", "enum": ["google", "apple"] },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "staff", "cashier", "accountant", "customer"] },
+        "requestedRole": { "type": "string", "enum": ["admin", "staff", "cashier", "accountant", "customer"] },
+        "approvalStatus": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "isLoyaltyMember": { "type": "boolean" },
+        "loyaltyPoints": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "tier": { "type": "string", "enum": ["Thành viên", "Bạc", "Vàng", "Kim Cương"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "provider", "role", "requestedRole", "approvalStatus", "isLoyaltyMember", "loyaltyPoints", "totalSpent", "tier", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Danh sách nhân viên được Super Admin hoặc Admin thêm trước và phân quyền theo email.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "assignedRole": { "type": "string", "enum": ["admin", "staff", "cashier", "accountant"] },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending_login", "activated"] },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "assignedRole", "branchId", "status", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Đơn hàng ăn uống giao tận nơi hoặc tại quầy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "deliveryAddress": { "type": "string", "maxLength": 250 },
+        "orderType": { "type": "string", "enum": ["delivery", "pickup"] },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "pointsUsed": { "type": "number" },
+        "pointsEarned": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["qr", "cod"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid"] },
+        "status": { "type": "string", "enum": ["pending", "preparing", "delivering", "completed", "cancelled"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderCode", "userId", "customerName", "customerPhone", "orderType", "branchId", "branchName", "items", "subtotal", "deliveryFee", "discountAmount", "totalAmount", "pointsUsed", "pointsEarned", "paymentMethod", "paymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "Redemption": {
+      "title": "Redemption",
+      "description": "Lịch sử đổi quà từ điểm tích lũy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rewardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rewardTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "pointsSpent": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "voucherCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "used": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "rewardId", "rewardTitle", "pointsSpent", "discountAmount", "voucherCode", "used", "createdAt", "updatedAt"]
+    },
+    "Promotion": {
+      "title": "Promotion",
+      "description": "Chương trình ưu đãi tự động gửi thông báo cho khách hàng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "discountPercent": { "type": "number" },
+        "discountCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "targetAudience": { "type": "string", "enum": ["all", "loyalty", "vip"] },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "autoNotify": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "discountPercent", "discountCode", "targetAudience", "autoNotify", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Thông báo ưu đãi tự động gửi tới khách hàng.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "promotionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "discountCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "discountPercent": { "type": "number" },
+        "targetAudience": { "type": "string", "enum": ["all", "loyalty", "vip"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "promotionId", "title", "message", "discountCode", "discountPercent", "targetAudience", "createdBy", "createdAt"]
+    },
+    "ReadNotification": {
+      "title": "ReadNotification",
+      "description": "Đánh dấu thông báo đã đọc của từng người dùng.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "readAt"]
+    }
+  },
+  "firestore": {
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Danh sách cơ sở kinh doanh."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Danh mục món ăn và đồ uống."
+    },
+    "/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/Reward" },
+      "description": "Danh mục quà tặng đổi điểm."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Tài khoản người dùng, phân quyền RBAC và khách hàng thân thiết."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Nhân viên được thêm trước và phân quyền bởi Super Admin hoặc Admin."
+    },
+    "/users/{userId}/readNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/ReadNotification" },
+      "description": "Trạng thái đã đọc thông báo của người dùng."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Đơn hàng giao tận nơi và tại quầy."
+    },
+    "/redemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/Redemption" },
+      "description": "Lịch sử đổi quà bằng điểm thưởng."
+    },
+    "/promotions/{promotionId}": {
+      "schema": { "$ref": "#/entities/Promotion" },
+      "description": "Chiến dịch ưu đãi."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Thông báo ưu đãi tự động."
+    }
+  }
+}

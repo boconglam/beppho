@@ -1,0 +1,6 @@
+{
+  "name": "Bếp Phố — Ẩm thực, Giao hàng & Quản trị Chuỗi",
+  "description": "Ứng dụng đặt món ăn uống giao hàng tận nơi, tích điểm đổi quà, thanh toán QR từng sản phẩm, quản trị đa cơ sở, báo cáo doanh thu thời gian thực và đồng bộ đám mây - cục bộ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

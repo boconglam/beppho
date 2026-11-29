@@ -1,0 +1,469 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Healthcheck path for startup getDocFromServer test
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Primitive Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isSuperAdminEmail() {
+      return isVerified() && request.auth.token.email == 'boconglam@gmail.com';
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isSuperAdminEmail() || (
+        isVerified() && userExists() && userDoc().role == 'super_admin' && userDoc().approvalStatus == 'approved'
+      );
+    }
+
+    function isApprovedAdmin() {
+      return isSuperAdmin() || (
+        isVerified() && userExists() && userDoc().role == 'admin' && userDoc().approvalStatus == 'approved'
+      );
+    }
+
+    function isApprovedFinanceOrAdmin() {
+      return isSuperAdmin() || (
+        isVerified() && userExists() && userDoc().approvalStatus == 'approved' && userDoc().role in ['admin', 'accountant', 'cashier']
+      );
+    }
+
+    function isApprovedStaffAny() {
+      return isSuperAdmin() || (
+        isVerified() && userExists() && userDoc().approvalStatus == 'approved' && userDoc().role in ['admin', 'staff', 'cashier', 'accountant']
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidBranch(data) {
+      return data.keys().hasAll(['id', 'name', 'address', 'phone', 'openHours', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'address', 'phone', 'openHours', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.address is string && data.address.size() >= 5 && data.address.size() <= 250
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 20
+        && data.openHours is string && data.openHours.size() >= 3 && data.openHours.size() <= 60
+        && data.status in ['active', 'paused']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'sku', 'name', 'category', 'description', 'price', 'pointsReward', 'qrPayload', 'isAvailable', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'sku', 'name', 'category', 'description', 'price', 'pointsReward', 'imageUrl', 'qrPayload', 'isAvailable', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category in ['Món chính', 'Đồ uống', 'Tráng miệng', 'Combo']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
+        && data.price is number && data.price >= 0 && data.price <= 100000000
+        && data.pointsReward is number && data.pointsReward >= 0 && data.pointsReward <= 10000
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && data.qrPayload is string && data.qrPayload.size() >= 4 && data.qrPayload.size() <= 300
+        && data.isAvailable is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReward(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'pointsCost', 'discountAmount', 'type', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'pointsCost', 'discountAmount', 'type', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 300
+        && data.pointsCost is number && data.pointsCost >= 1 && data.pointsCost <= 100000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000000
+        && data.type in ['voucher', 'free_item']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'provider', 'role', 'requestedRole', 'approvalStatus', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'address', 'provider', 'role', 'requestedRole', 'approvalStatus', 'branchId', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 20))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 250))
+        && data.provider in ['google', 'apple']
+        && data.role in ['super_admin', 'admin', 'staff', 'cashier', 'accountant', 'customer']
+        && data.requestedRole in ['admin', 'staff', 'cashier', 'accountant', 'customer']
+        && data.approvalStatus in ['approved', 'pending', 'rejected']
+        && (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128))
+        && data.isLoyaltyMember is bool
+        && data.loyaltyPoints is number && data.loyaltyPoints >= 0 && data.loyaltyPoints <= 10000000
+        && data.totalSpent is number && data.totalSpent >= 0 && data.totalSpent <= 10000000000
+        && data.tier in ['Thành viên', 'Bạc', 'Vàng', 'Kim Cương']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orderCode', 'userId', 'customerName', 'customerPhone', 'deliveryAddress', 'orderType', 'branchId', 'branchName', 'items', 'subtotal', 'deliveryFee', 'discountAmount', 'totalAmount', 'pointsUsed', 'pointsEarned', 'paymentMethod', 'paymentStatus', 'status', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.orderCode is string && data.orderCode.size() >= 4 && data.orderCode.size() <= 32
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 20
+        && (!('deliveryAddress' in data) || (data.deliveryAddress is string && data.deliveryAddress.size() <= 250))
+        && data.orderType in ['delivery', 'pickup']
+        && isValidId(data.branchId)
+        && data.branchName is string && data.branchName.size() >= 1 && data.branchName.size() <= 120
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000000
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 5000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 500000000
+        && data.pointsUsed is number && data.pointsUsed >= 0 && data.pointsUsed <= 10000000
+        && data.pointsEarned is number && data.pointsEarned >= 0 && data.pointsEarned <= 100000
+        && data.paymentMethod in ['qr', 'cod']
+        && data.paymentStatus in ['pending', 'paid']
+        && data.status in ['pending', 'preparing', 'delivering', 'completed', 'cancelled']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRedemption(data) {
+      return data.keys().hasAll(['id', 'userId', 'rewardId', 'rewardTitle', 'pointsSpent', 'discountAmount', 'voucherCode', 'used', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'rewardId', 'rewardTitle', 'pointsSpent', 'discountAmount', 'voucherCode', 'used', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.rewardId)
+        && data.rewardTitle is string && data.rewardTitle.size() >= 2 && data.rewardTitle.size() <= 120
+        && data.pointsSpent is number && data.pointsSpent >= 1 && data.pointsSpent <= 100000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000000
+        && data.voucherCode is string && data.voucherCode.size() >= 4 && data.voucherCode.size() <= 32
+        && data.used is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromotion(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'discountPercent', 'discountCode', 'targetAudience', 'autoNotify', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'message', 'discountPercent', 'discountCode', 'targetAudience', 'branchId', 'autoNotify', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 400
+        && data.discountPercent is number && data.discountPercent >= 1 && data.discountPercent <= 100
+        && data.discountCode is string && data.discountCode.size() >= 3 && data.discountCode.size() <= 32
+        && data.targetAudience in ['all', 'loyalty', 'vip']
+        && (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128))
+        && data.autoNotify is bool
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'promotionId', 'title', 'message', 'discountCode', 'discountPercent', 'targetAudience', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'promotionId', 'title', 'message', 'discountCode', 'discountPercent', 'targetAudience', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.promotionId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 400
+        && data.discountCode is string && data.discountCode.size() >= 3 && data.discountCode.size() <= 32
+        && data.discountPercent is number && data.discountPercent >= 1 && data.discountPercent <= 100
+        && data.targetAudience in ['all', 'loyalty', 'vip']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReadNotification(data) {
+      return data.keys().hasAll(['notificationId', 'readAt'])
+        && data.keys().hasOnly(['notificationId', 'readAt'])
+        && isValidId(data.notificationId)
+        && data.readAt is timestamp;
+    }
+
+    // --- Collection Match Blocks ---
+
+    // 1. Branches (Public catalog read, Admin write)
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId);
+      allow list: if true;
+      allow create: if isVerified() && isValidId(branchId) && isValidBranch(incoming())
+        && incoming().id == branchId
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+      allow update: if isVerified() && isValidId(branchId) && isValidBranch(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+      allow delete: if isSuperAdmin() && isValidId(branchId);
+    }
+
+    // 2. Products (Public menu read, Admin write)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isVerified() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().id == productId
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+      allow update: if isVerified() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+      allow delete: if isApprovedAdmin() && isValidId(productId);
+    }
+
+    // 3. Rewards (Public catalog read, Admin write)
+    match /rewards/{rewardId} {
+      allow get: if isValidId(rewardId);
+      allow list: if true;
+      allow create: if isVerified() && isValidId(rewardId) && isValidReward(incoming())
+        && incoming().id == rewardId
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+      allow update: if isVerified() && isValidId(rewardId) && isValidReward(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+      allow delete: if isApprovedAdmin() && isValidId(rewardId);
+    }
+
+    // 4. Users (PII isolated, Super Admin RBAC approval)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isApprovedStaffAny());
+      allow list: if isSignedIn() && (isSuperAdmin() || isApprovedFinanceOrAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn() && isValidId(userId) && isOwner(userId) && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().loyaltyPoints == 0
+        && incoming().totalSpent == 0
+        && incoming().tier == 'Thành viên'
+        && (
+          (isSuperAdminEmail() && incoming().role == 'super_admin' && incoming().approvalStatus == 'approved')
+          ||
+          (
+            incoming().role == 'customer'
+            && (
+              (incoming().requestedRole == 'customer' && incoming().approvalStatus == 'approved')
+              ||
+              (incoming().requestedRole in ['admin', 'staff', 'cashier', 'accountant'] && incoming().approvalStatus == 'pending')
+            )
+          )
+        );
+
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Super Admin can approve/assign roles, branches, points
+          (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'requestedRole', 'approvalStatus', 'branchId', 'isLoyaltyMember', 'loyaltyPoints', 'totalSpent', 'tier', 'displayName', 'phone', 'address', 'updatedAt'])
+          )
+          ||
+          // Tier 2: Approved Staff/Cashier/Admin can award loyalty points & spend on completed orders
+          (
+            isApprovedStaffAny()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['loyaltyPoints', 'totalSpent', 'tier', 'updatedAt'])
+          )
+          ||
+          // Tier 3a: Owner updating own contact info or applying for staff role (cannot self-approve or raise points)
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().loyaltyPoints == existing().loyaltyPoints
+            && incoming().totalSpent == existing().totalSpent
+            && incoming().tier == existing().tier
+            && (
+              (
+                incoming().approvalStatus == existing().approvalStatus
+                && incoming().requestedRole == existing().requestedRole
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'address', 'isLoyaltyMember', 'updatedAt'])
+              )
+              ||
+              (
+                incoming().requestedRole in ['admin', 'staff', 'cashier', 'accountant']
+                && incoming().approvalStatus == 'pending'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'requestedRole', 'approvalStatus', 'branchId', 'updatedAt'])
+              )
+            )
+          )
+          ||
+          // Tier 3b: Owner spending loyalty points (can only decrease points >= 0)
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().loyaltyPoints < existing().loyaltyPoints
+            && incoming().loyaltyPoints >= 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['loyaltyPoints', 'updatedAt'])
+          )
+        );
+
+      // Subcollection: Read notification receipts
+      match /readNotifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create, update: if isValidId(userId) && isValidId(notificationId) && isOwner(userId)
+          && isValidReadNotification(incoming())
+          && incoming().notificationId == notificationId
+          && incoming().readAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // 5. Orders (PII & financial isolation)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isApprovedStaffAny());
+      allow list: if isSignedIn() && (isApprovedStaffAny() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+
+      allow update: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Approved Admin / Super Admin can override states
+          (
+            isApprovedAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'note', 'updatedAt'])
+          )
+          ||
+          // Tier 2: Approved Staff / Cashier can progress active non-terminal orders
+          (
+            isApprovedStaffAny()
+            && !(existing().status in ['completed', 'cancelled'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+          )
+          ||
+          // Tier 3: Customer can cancel their own pending order or mark QR transfer sent while pending
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'pending'
+            && (
+              (incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              ||
+              (incoming().paymentStatus == 'paid' && incoming().paymentMethod == 'qr' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt']))
+            )
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(orderId);
+    }
+
+    // 6. Redemptions (Loyalty reward vouchers)
+    match /redemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && isSignedIn() && (existing().userId == request.auth.uid || isApprovedStaffAny());
+      allow list: if isSignedIn() && (isApprovedStaffAny() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() && isValidId(redemptionId) && isValidRedemption(incoming())
+        && incoming().id == redemptionId
+        && incoming().userId == request.auth.uid
+        && incoming().used == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/rewards/$(incoming().rewardId));
+
+      allow update: if isSignedIn() && isValidId(redemptionId) && isValidRedemption(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().rewardId == existing().rewardId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().used == false
+        && incoming().used == true
+        && (existing().userId == request.auth.uid || isApprovedStaffAny())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(redemptionId);
+    }
+
+    // 7. Promotions (Public active view, Admin write)
+    match /promotions/{promotionId} {
+      allow get: if isValidId(promotionId) && (existing().active == true || isApprovedStaffAny());
+      allow list: if resource.data.active == true || isApprovedStaffAny();
+
+      allow create: if isVerified() && isValidId(promotionId) && isValidPromotion(incoming())
+        && incoming().id == promotionId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+
+      allow update: if isVerified() && isValidId(promotionId) && isValidPromotion(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isApprovedAdmin();
+
+      allow delete: if isApprovedAdmin() && isValidId(promotionId);
+    }
+
+    // 8. Notifications (Automated promo broadcasts)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId);
+      allow list: if true;
+
+      allow create: if isVerified() && isValidId(notificationId) && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isApprovedAdmin();
+
+      allow update: if false;
+      allow delete: if isApprovedAdmin() && isValidId(notificationId);
+    }
+  }
+}
