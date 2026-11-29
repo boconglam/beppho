@@ -1,6 +1,7 @@
 import React from 'react';
 import { Gift, LayoutDashboard, Receipt, ShoppingBag, User, UtensilsCrossed } from 'lucide-react';
 import type { UserProfile } from '../types/app';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type AppTab = 'menu' | 'loyalty' | 'orders' | 'admin';
 
@@ -73,8 +74,9 @@ export const Navigation: React.FC<NavigationProps> = ({
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Install Icon + Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             {cartCount > 0 || userProfile ? (
               <button
                 type="button"

@@ -24,6 +24,7 @@ import {
   QrCode,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
@@ -49,6 +50,7 @@ import {
 } from '../types/app';
 import { exportBusinessReportExcel } from '../lib/excelExport';
 import { LocalSyncStats, exportLocalBackupJson, getLocalSyncStats } from '../lib/localSync';
+import { DISH_IMAGE_PRESETS, matchSmartDishVisual } from '../lib/smartDishImage';
 
 interface AdminDashboardProps {
   currentUser: UserProfile;
@@ -78,7 +80,7 @@ interface AdminDashboardProps {
   onAddProduct: (product: Omit<Product, 'id' | 'qrPayload' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onUpdateProduct: (
     product: Product,
-    updates: Pick<Product, 'name' | 'sku' | 'price' | 'pointsReward' | 'category' | 'description'>
+    updates: Pick<Product, 'name' | 'sku' | 'price' | 'pointsReward' | 'category' | 'description' | 'imageUrl'>
   ) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
   onToggleProductAvailable: (product: Product) => Promise<void>;
@@ -149,7 +151,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newProdCategory, setNewProdCategory] = useState<ProductCategory>('Món chính');
   const [newProdPrice, setNewProdPrice] = useState('55000');
   const [newProdDesc, setNewProdDesc] = useState('');
+  const [newProdImageUrl, setNewProdImageUrl] = useState('');
+  const [manualImageOverride, setManualImageOverride] = useState(false);
+  const [manualCategoryOverride, setManualCategoryOverride] = useState(false);
+  const [showImagePicker, setShowImagePicker] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [showEditImagePicker, setShowEditImagePicker] = useState(false);
   const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
 
   // Staff Invite / Pre-assign state
@@ -338,6 +345,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showToast('Đã cập nhật thông tin cơ sở.');
   };
 
+  const smartNewDishMatch = useMemo(
+    () => matchSmartDishVisual(newProdName, newProdCategory),
+    [newProdName, newProdCategory]
+  );
+
+  const effectiveNewProdImageUrl = manualImageOverride
+    ? newProdImageUrl.trim() || smartNewDishMatch.imageUrl
+    : smartNewDishMatch.imageUrl;
+
+  const handleNewProdNameChange = (value: string) => {
+    setNewProdName(value);
+    const match = matchSmartDishVisual(value, newProdCategory);
+    if (!manualCategoryOverride && match.matchedByKeyword) {
+      setNewProdCategory(match.suggestedCategory);
+    }
+    if (!manualImageOverride) {
+      setNewProdImageUrl(match.imageUrl);
+    }
+  };
+
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     const priceNum = Number(newProdPrice);
@@ -351,13 +378,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       category: newProdCategory,
       price: priceNum,
       pointsReward: Math.max(1, Math.round(priceNum / 10000)),
+      imageUrl: effectiveNewProdImageUrl,
       description: newProdDesc.trim() || 'Món ngon chế biến tươi mới mỗi ngày tại Bếp Phố.',
       isAvailable: true,
     });
     setNewProdName('');
     setNewProdSku('');
     setNewProdDesc('');
-    showToast('Đã thêm món ăn mới và tự động tạo mã QR thanh toán.');
+    setNewProdImageUrl('');
+    setManualImageOverride(false);
+    setManualCategoryOverride(false);
+    setShowImagePicker(false);
+    showToast('Đã thêm món ăn mới với ảnh minh họa và mã QR thanh toán.');
   };
 
   const handleSaveProductEdit = async (e: React.FormEvent) => {
@@ -367,17 +399,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showToast('Tên món ăn và mã SKU cần ít nhất 2 ký tự.');
       return;
     }
+    const resolvedImage =
+      editingProduct.imageUrl?.trim() ||
+      matchSmartDishVisual(editingProduct.name, editingProduct.category).imageUrl;
     await onUpdateProduct(editingProduct, {
       name: editingProduct.name.trim(),
       sku: editingProduct.sku.trim().toUpperCase(),
       price: Math.max(0, Number(editingProduct.price) || 0),
       pointsReward: Math.max(0, Number(editingProduct.pointsReward) || 0),
       category: editingProduct.category,
+      imageUrl: resolvedImage,
       description:
         editingProduct.description.trim() ||
         'Món ngon chế biến tươi mới mỗi ngày tại Bếp Phố.',
     });
     setEditingProduct(null);
+    setShowEditImagePicker(false);
     showToast('Đã cập nhật thông tin món ăn.');
   };
 
@@ -1330,7 +1367,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setEditingProduct(null)}
+                    onClick={() => {
+                      setEditingProduct(null);
+                      setShowEditImagePicker(false);
+                    }}
                     className="text-xs text-zinc-500 hover:text-zinc-900"
                   >
                     Hủy
@@ -1424,6 +1464,87 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm min-h-[40px]"
                   />
                 </label>
+
+                {/* Smart Image Preview & Picker for Edit */}
+                <div className="sm:col-span-2 bg-white border border-zinc-200 rounded-xl p-3 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={
+                        editingProduct.imageUrl ||
+                        matchSmartDishVisual(editingProduct.name, editingProduct.category).imageUrl
+                      }
+                      alt={editingProduct.name}
+                      referrerPolicy="no-referrer"
+                      className="w-16 h-12 rounded-lg object-cover bg-zinc-100 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-zinc-900 truncate">Ảnh minh họa món ăn</p>
+                      <p className="text-[11px] text-zinc-500 truncate">
+                        {editingProduct.imageUrl || 'Tự động gợi ý theo tên món'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const smart = matchSmartDishVisual(editingProduct.name, editingProduct.category);
+                          setEditingProduct({ ...editingProduct, imageUrl: smart.imageUrl });
+                          showToast(`Đã chọn ảnh gợi ý: ${smart.label}`);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0F766E]/10 text-[#0F766E] text-xs font-medium hover:bg-[#0F766E]/15 min-h-[34px]"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Gợi ý theo tên</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowEditImagePicker((v) => !v)}
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs text-zinc-700 hover:bg-zinc-50 min-h-[34px]"
+                      >
+                        {showEditImagePicker ? 'Đóng kho ảnh' : 'Đổi ảnh'}
+                      </button>
+                    </div>
+                  </div>
+                  {showEditImagePicker && (
+                    <div className="space-y-2.5 pt-2 border-t border-zinc-100">
+                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                        {DISH_IMAGE_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              setEditingProduct({ ...editingProduct, imageUrl: preset.imageUrl })
+                            }
+                            title={preset.label}
+                            className={`rounded-lg overflow-hidden border-2 aspect-[4/3] ${
+                              editingProduct.imageUrl === preset.imageUrl
+                                ? 'border-[#0F766E]'
+                                : 'border-transparent hover:border-zinc-300'
+                            }`}
+                          >
+                            <img
+                              src={preset.imageUrl}
+                              alt={preset.label}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        placeholder="Hoặc dán đường dẫn ảnh (URL)..."
+                        value={editingProduct.imageUrl || ''}
+                        onChange={(e) =>
+                          setEditingProduct({ ...editingProduct, imageUrl: e.target.value })
+                        }
+                        className="w-full px-3 py-1.5 bg-[#FAFAFA] border border-zinc-200 rounded-lg text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
                   className="sm:col-span-2 min-h-[40px] px-4 py-2 rounded-lg bg-[#0F766E] text-white text-sm font-medium hover:bg-[#0D625B]"
@@ -1438,9 +1559,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   required
                   minLength={2}
                   maxLength={120}
-                  placeholder="Tên món ăn / đồ uống"
+                  placeholder="Tên món ăn / đồ uống (VD: Bún chả, Trà sữa...)"
                   value={newProdName}
-                  onChange={(e) => setNewProdName(e.target.value)}
+                  onChange={(e) => handleNewProdNameChange(e.target.value)}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm min-h-[42px]"
                 />
                 <input
@@ -1455,7 +1576,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 />
                 <select
                   value={newProdCategory}
-                  onChange={(e) => setNewProdCategory(e.target.value as ProductCategory)}
+                  onChange={(e) => {
+                    setManualCategoryOverride(true);
+                    setNewProdCategory(e.target.value as ProductCategory);
+                  }}
                   className="w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm bg-white min-h-[42px]"
                 >
                   <option value="Món chính">Món chính</option>
@@ -1482,6 +1606,96 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onChange={(e) => setNewProdDesc(e.target.value)}
                   className="sm:col-span-2 w-full px-3 py-2 border border-zinc-200 rounded-lg text-sm min-h-[42px]"
                 />
+
+                {/* Live Smart Dish Illustration Auto-Match Box */}
+                <div className="sm:col-span-2 bg-[#FAFAFA] border border-zinc-200 rounded-xl p-3 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={effectiveNewProdImageUrl}
+                      alt={newProdName || 'Ảnh minh họa gợi ý'}
+                      referrerPolicy="no-referrer"
+                      className="w-20 h-14 rounded-lg object-cover bg-white border border-zinc-200 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
+                        <Sparkles className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+                        <span className="truncate">
+                          {manualImageOverride
+                            ? 'Ảnh minh họa đã chọn thủ công'
+                            : smartNewDishMatch.matchedByKeyword
+                            ? `Tự động khớp: ${smartNewDishMatch.label}`
+                            : `Gợi ý theo danh mục ${newProdCategory}`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        Ảnh tự động thay đổi theo tên món bạn đang nhập.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {manualImageOverride && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualImageOverride(false);
+                            setNewProdImageUrl(smartNewDishMatch.imageUrl);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0F766E]/10 text-[#0F766E] text-xs font-medium min-h-[34px]"
+                        >
+                          Tự động
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowImagePicker((v) => !v)}
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-50 min-h-[34px]"
+                      >
+                        {showImagePicker ? 'Đóng' : 'Đổi ảnh'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showImagePicker && (
+                    <div className="space-y-2.5 pt-2 border-t border-zinc-200">
+                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                        {DISH_IMAGE_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setManualImageOverride(true);
+                              setNewProdImageUrl(preset.imageUrl);
+                            }}
+                            title={preset.label}
+                            className={`rounded-lg overflow-hidden border-2 aspect-[4/3] ${
+                              effectiveNewProdImageUrl === preset.imageUrl
+                                ? 'border-[#0F766E]'
+                                : 'border-transparent hover:border-zinc-300'
+                            }`}
+                          >
+                            <img
+                              src={preset.imageUrl}
+                              alt={preset.label}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        placeholder="Hoặc dán đường dẫn ảnh riêng (URL <= 500 ký tự)..."
+                        value={manualImageOverride ? newProdImageUrl : ''}
+                        onChange={(e) => {
+                          setManualImageOverride(true);
+                          setNewProdImageUrl(e.target.value);
+                        }}
+                        className="w-full px-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
                   className="sm:col-span-2 min-h-[42px] px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm font-medium hover:bg-zinc-800 flex items-center justify-center gap-1.5"
@@ -1500,17 +1714,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ) : (
                 products.map((p) => (
                   <div key={p.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-zinc-900 truncate">{p.name}</p>
-                      <p className="text-xs text-zinc-500 font-mono-tabular">
-                        {p.sku} · {formatVND(p.price)} · +{p.pointsReward} điểm
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={p.imageUrl || matchSmartDishVisual(p.name, p.category).imageUrl}
+                        alt={p.name}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-9 rounded-lg object-cover bg-zinc-100 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-zinc-900 truncate">{p.name}</p>
+                        <p className="text-xs text-zinc-500 font-mono-tabular">
+                          {p.sku} · {formatVND(p.price)} · +{p.pointsReward} điểm
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                       <button
                         type="button"
                         onClick={() => {
                           setConfirmDeleteProductId(null);
+                          setShowEditImagePicker(false);
                           setEditingProduct({ ...p });
                         }}
                         aria-label={`Sửa ${p.name}`}

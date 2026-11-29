@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Bếp Phố">
+  <rect width="64" height="64" rx="16" fill="#0F766E" />
+  <path d="M16 33c0 9.5 7.2 16 16 16s16-6.5 16-16H16z" fill="#FAFAFA" />
+  <rect x="23" y="49" width="18" height="4" rx="2" fill="#FDE68A" />
+  <path d="M22 28l18-13M28 28l16-9" stroke="#FDE68A" stroke-width="3" stroke-linecap="round" />
+  <path d="M21 22c0-2.5 1.8-3.8 1.8-6.2M27.5 20c0-2.5 1.8-3.8 1.8-6.2" stroke="#FAFAFA" stroke-width="2.4" stroke-linecap="round" opacity="0.9" />
+</svg>

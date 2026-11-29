@@ -45,6 +45,7 @@ import {
   handleFirestoreError,
 } from './lib/firebase';
 import { loadLocalCollection, saveLocalCollection } from './lib/localSync';
+import { matchSmartDishVisual } from './lib/smartDishImage';
 import {
   DEFAULT_BRANCHES,
   DEFAULT_PRODUCTS,
@@ -1048,11 +1049,17 @@ export default function App() {
     product: Omit<Product, 'id' | 'qrPayload' | 'createdAt' | 'updatedAt'>
   ) => {
     const id = makeId('prod');
+    const resolvedImg = (
+      product.imageUrl?.trim() || matchSmartDishVisual(product.name, product.category).imageUrl
+    ).slice(0, 500);
+    const cleanSku = product.sku.trim().toUpperCase();
     try {
       await setDoc(doc(db, 'products', id), {
         ...product,
         id,
-        qrPayload: `BEPPHO|PAY|${product.sku}|${product.price}`,
+        sku: cleanSku,
+        imageUrl: resolvedImg,
+        qrPayload: `BEPPHO|PAY|${cleanSku}|${product.price}`,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1063,11 +1070,14 @@ export default function App() {
 
   const handleUpdateProduct = async (
     product: Product,
-    updates: Pick<Product, 'name' | 'sku' | 'price' | 'pointsReward' | 'category' | 'description'>
+    updates: Pick<Product, 'name' | 'sku' | 'price' | 'pointsReward' | 'category' | 'description' | 'imageUrl'>
   ) => {
     const cleanSku = updates.sku.trim().toUpperCase();
     const cleanDesc =
       updates.description.trim() || 'Món ngon chế biến tươi mới mỗi ngày tại Bếp Phố.';
+    const resolvedImg = (
+      updates.imageUrl?.trim() || matchSmartDishVisual(updates.name, updates.category).imageUrl
+    ).slice(0, 500);
     try {
       await updateDoc(doc(db, 'products', product.id), {
         name: updates.name.trim(),
@@ -1075,6 +1085,7 @@ export default function App() {
         price: updates.price,
         category: updates.category,
         description: cleanDesc,
+        imageUrl: resolvedImg,
         pointsReward: Math.max(0, Math.min(10000, Math.round(updates.pointsReward))),
         qrPayload: `BEPPHO|PAY|${cleanSku}|${updates.price}`,
         updatedAt: serverTimestamp(),
@@ -1189,6 +1200,13 @@ export default function App() {
         unreadNotifications={unreadNotificationsCount}
         isStaffApproved={isStaffApproved}
       />
+
+      {!isOnline && (
+        <div className="fixed bottom-20 md:bottom-6 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+          <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+          <span>Chế độ ngoại tuyến — Đang dùng dữ liệu cục bộ</span>
+        </div>
+      )}
 
       {/* Non-intrusive Feedback Toast */}
       {toastMsg && (

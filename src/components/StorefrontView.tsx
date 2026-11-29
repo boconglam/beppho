@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { MapPin, Plus, QrCode, Search } from 'lucide-react';
 import { Branch, Product, ProductCategory, formatVND } from '../types/app';
 import { DishIllustration } from './DishIllustration';
+import { matchSmartDishVisual } from '../lib/smartDishImage';
 
 interface StorefrontViewProps {
   branches: Branch[];
@@ -186,7 +187,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredProducts.map((product) => {
-              const showPhoto = Boolean(product.imageUrl) && !failedImages[product.id];
+              const resolvedImageUrl =
+                product.imageUrl || matchSmartDishVisual(product.name, product.category).imageUrl;
+              const showPhoto = Boolean(resolvedImageUrl) && !failedImages[product.id];
               return (
                 <article
                   key={product.id}
@@ -196,7 +199,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <div className="aspect-[4/3] w-full bg-[#F4F4F5] overflow-hidden">
                       {showPhoto ? (
                         <img
-                          src={product.imageUrl}
+                          src={resolvedImageUrl}
                           alt={product.name}
                           loading="lazy"
                           decoding="async"
