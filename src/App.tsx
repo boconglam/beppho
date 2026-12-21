@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -209,15 +210,17 @@ export default function App() {
             : 'customer';
           const requestedRole: RequestedRole = matchedInvite ? matchedInvite.assignedRole : 'customer';
 
+          const rawName =
+            regDraft?.displayName ||
+            fbUser.displayName ||
+            matchedInvite?.displayName ||
+            fbUser.email?.split('@')[0] ||
+            'Thành viên mới';
+
           const newUser: Record<string, unknown> = {
             uid: fbUser.uid,
-            email: fbUser.email || '',
-            displayName:
-              regDraft?.displayName ||
-              fbUser.displayName ||
-              matchedInvite?.displayName ||
-              fbUser.email?.split('@')[0] ||
-              'Thành viên mới',
+            email: (fbUser.email || '').slice(0, 160),
+            displayName: rawName.trim().slice(0, 120) || 'Thành viên mới',
             provider,
             role: assignedRole,
             requestedRole,
@@ -230,9 +233,10 @@ export default function App() {
             updatedAt: serverTimestamp(),
           };
 
-          const phoneValue = regDraft?.phone || matchedInvite?.phone;
+          const phoneValue = (regDraft?.phone || matchedInvite?.phone || '').trim().slice(0, 20);
           if (phoneValue) newUser.phone = phoneValue;
-          if (regDraft?.address) newUser.address = regDraft.address;
+          const addressValue = (regDraft?.address || '').trim().slice(0, 250);
+          if (addressValue) newUser.address = addressValue;
           if (matchedInvite && !isSuper) {
             newUser.branchId = matchedInvite.branchId;
             newUser.inviteId = matchedInvite.id;
@@ -377,58 +381,124 @@ export default function App() {
     };
   }, [isStaffApproved]);
 
-  // Seed initial catalog into Firestore automatically when Super Admin logs in and collections are empty
+  // Seed initial catalog into Firestore once when Super Admin logs in and collections are empty
   useEffect(() => {
-    if (!authReady || !userProfile || userProfile.role !== 'super_admin' || seededOnceRef.current) {
+    if (
+      !authReady ||
+      !userProfile ||
+      userProfile.role !== 'super_admin' ||
+      seededOnceRef.current ||
+      !auth.currentUser?.emailVerified ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
       return;
     }
+
+    const seedFlagKey = 'beppho_initial_seed_v1';
+    try {
+      if (window.localStorage.getItem(seedFlagKey) === '1') {
+        seededOnceRef.current = true;
+        return;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
     seededOnceRef.current = true;
 
     void (async () => {
       try {
-        const checkBranch = await getDoc(doc(db, 'branches', DEFAULT_BRANCHES[0].id));
-        if (!checkBranch.exists()) {
-          const batch = writeBatch(db);
+        const [branchesSnap, productsSnap, rewardsSnap, promosSnap, notifSnap] = await Promise.all([
+          getDocs(query(collection(db, 'branches'), limit(1))),
+          getDocs(query(collection(db, 'products'), limit(1))),
+          getDocs(query(collection(db, 'rewards'), limit(1))),
+          getDocs(query(collection(db, 'promotions'), limit(1))),
+          getDoc(doc(db, 'notifications', 'notif_welcome_vip')),
+        ]);
+
+        const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+
+        if (branchesSnap.empty) {
           for (const b of DEFAULT_BRANCHES) {
-            batch.set(doc(db, 'branches', b.id), {
-              ...b,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            ops.push({
+              ref: doc(db, 'branches', b.id),
+              data: {
+                ...b,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
             });
           }
+        }
+
+        if (productsSnap.empty) {
           for (const p of DEFAULT_PRODUCTS) {
-            batch.set(doc(db, 'products', p.id), {
-              ...p,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            ops.push({
+              ref: doc(db, 'products', p.id),
+              data: {
+                ...p,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
             });
           }
+        }
+
+        if (rewardsSnap.empty) {
           for (const r of DEFAULT_REWARDS) {
-            batch.set(doc(db, 'rewards', r.id), {
-              ...r,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            ops.push({
+              ref: doc(db, 'rewards', r.id),
+              data: {
+                ...r,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
             });
           }
+        }
+
+        if (promosSnap.empty) {
           const defaultPromo = DEFAULT_PROMOTIONS[0];
-          batch.set(doc(db, 'promotions', defaultPromo.id), {
-            ...defaultPromo,
-            createdBy: userProfile.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          ops.push({
+            ref: doc(db, 'promotions', defaultPromo.id),
+            data: {
+              ...defaultPromo,
+              createdBy: userProfile.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
           });
-          batch.set(doc(db, 'notifications', 'notif_welcome_vip'), {
-            id: 'notif_welcome_vip',
-            promotionId: defaultPromo.id,
-            title: defaultPromo.title,
-            message: defaultPromo.message,
-            discountCode: defaultPromo.discountCode,
-            discountPercent: defaultPromo.discountPercent,
-            targetAudience: defaultPromo.targetAudience,
-            createdBy: userProfile.uid,
-            createdAt: serverTimestamp(),
-          });
+
+          if (!notifSnap.exists()) {
+            ops.push({
+              ref: doc(db, 'notifications', 'notif_welcome_vip'),
+              data: {
+                id: 'notif_welcome_vip',
+                promotionId: defaultPromo.id,
+                title: defaultPromo.title,
+                message: defaultPromo.message,
+                discountCode: defaultPromo.discountCode,
+                discountPercent: defaultPromo.discountPercent,
+                targetAudience: defaultPromo.targetAudience,
+                createdBy: userProfile.uid,
+                createdAt: serverTimestamp(),
+              },
+            });
+          }
+        }
+
+        for (let i = 0; i < ops.length; i += 9) {
+          const batch = writeBatch(db);
+          for (const op of ops.slice(i, i + 9)) {
+            batch.set(op.ref, op.data);
+          }
           await batch.commit();
+        }
+
+        try {
+          window.localStorage.setItem(seedFlagKey, '1');
+        } catch {
+          // Ignore storage access errors
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'seed_initial_catalog');

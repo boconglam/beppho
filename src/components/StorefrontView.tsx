@@ -121,6 +121,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover lg:absolute lg:inset-0"
             />
+            <span className="absolute bottom-2.5 right-3 bg-zinc-950/65 backdrop-blur-xs text-white/95 text-[11px] italic px-2 py-0.5 rounded-sm">
+              Hình ảnh chỉ mang tính minh hoạ
+            </span>
           </div>
         </div>
       </section>
@@ -213,6 +216,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         <DishIllustration category={product.category} name={product.name} />
                       )}
                     </div>
+                    <p className="px-5 py-1.5 bg-zinc-50 border-b border-zinc-100 text-[11px] italic text-zinc-500">
+                      Hình ảnh chỉ mang tính minh hoạ
+                    </p>
 
                     <div className="p-5 space-y-2">
                       <div className="flex items-center gap-2 text-xs text-zinc-500">
