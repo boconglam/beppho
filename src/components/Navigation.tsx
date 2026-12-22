@@ -14,6 +14,7 @@ interface NavigationProps {
   userProfile: UserProfile | null;
   unreadNotifications: number;
   isStaffApproved: boolean;
+  pendingSellerOrders?: number;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
@@ -25,12 +26,17 @@ export const Navigation: React.FC<NavigationProps> = ({
   userProfile,
   unreadNotifications,
   isStaffApproved,
+  pendingSellerOrders = 0,
 }) => {
   const navItems: Array<{ id: AppTab; label: string; show: boolean }> = [
     { id: 'menu', label: 'Thực đơn', show: true },
     { id: 'loyalty', label: 'Đổi quà', show: true },
     { id: 'orders', label: unreadNotifications > 0 ? `Đơn & Ưu đãi (${unreadNotifications})` : 'Đơn hàng', show: true },
-    { id: 'admin', label: 'Quản trị', show: isStaffApproved },
+    {
+      id: 'admin',
+      label: pendingSellerOrders > 0 ? `Quản trị (${pendingSellerOrders})` : 'Quản trị',
+      show: isStaffApproved,
+    },
   ];
 
   return (
@@ -145,12 +151,14 @@ export const Navigation: React.FC<NavigationProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('admin')}
-              className={`flex flex-col items-center justify-center min-h-[44px] ${
+              className={`relative flex flex-col items-center justify-center min-h-[44px] ${
                 activeTab === 'admin' ? 'text-[#0F766E] font-semibold' : 'text-zinc-500'
               }`}
             >
               <LayoutDashboard className="w-5 h-5" />
-              <span className="text-[11px] mt-0.5 whitespace-nowrap">Quản trị</span>
+              <span className="text-[11px] mt-0.5 whitespace-nowrap">
+                {pendingSellerOrders > 0 ? `Quản trị (${pendingSellerOrders})` : 'Quản trị'}
+              </span>
             </button>
           )}
 

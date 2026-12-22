@@ -50,6 +50,11 @@ import { loadLocalCollection, saveLocalCollection } from './lib/localSync';
 import { matchSmartDishVisual } from './lib/smartDishImage';
 import { getPersonalBankAccounts, normalizeVietQrText } from './lib/vietnamBanks';
 import {
+  fireSellerBrowserNotification,
+  playNewOrderChime,
+  unlockSellerAudio,
+} from './lib/sellerAlerts';
+import {
   DEFAULT_BRANCHES,
   DEFAULT_PRODUCTS,
   DEFAULT_PROMOTIONS,
@@ -62,6 +67,8 @@ import { LoyaltyView } from './components/LoyaltyView';
 import { OrdersView } from './components/OrdersView';
 import { QrPaymentModal } from './components/QrPaymentModal';
 import { AuthModal, CustomerRegDraft } from './components/AuthModal';
+import { SellerOrderAlertBanner } from './components/SellerOrderAlertBanner';
+import type { AdminSection } from './components/AdminDashboard';
 
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
@@ -98,9 +105,24 @@ export default function App() {
   const [qrProduct, setQrProduct] = useState<Product | null>(null);
   const [appliedPromoCode, setAppliedPromoCode] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [incomingOrderAlerts, setIncomingOrderAlerts] = useState<Order[]>([]);
+  const [adminSectionJump, setAdminSectionJump] = useState<{
+    section: AdminSection;
+    nonce: number;
+  } | null>(null);
+  const [sellerSoundEnabled, setSellerSoundEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('beppho_seller_sound_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const seededOnceRef = useRef(false);
   const hasCloudProductsRef = useRef(false);
   const pendingRegDraftRef = useRef<CustomerRegDraft | null>(null);
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const initialOrdersLoadedRef = useRef(false);
+  const sellerSoundEnabledRef = useRef(sellerSoundEnabled);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -124,6 +146,40 @@ export default function App() {
       userProfile.approvalStatus === 'approved' &&
       ['super_admin', 'admin', 'accountant', 'cashier'].includes(userProfile.role)
   );
+
+  useEffect(() => {
+    sellerSoundEnabledRef.current = sellerSoundEnabled;
+    try {
+      window.localStorage.setItem('beppho_seller_sound_v1', sellerSoundEnabled ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sellerSoundEnabled]);
+
+  useEffect(() => {
+    if (!isStaffApproved) return;
+    const unlock = () => unlockSellerAudio();
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [isStaffApproved]);
+
+  const pendingSellerOrdersCount = useMemo(
+    () => (isStaffApproved ? orders.filter((o) => o.status === 'pending').length : 0),
+    [isStaffApproved, orders]
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const baseTitle = 'Bếp Phố — Ẩm thực Việt, Giao hàng & Tích điểm';
+    document.title =
+      isStaffApproved && pendingSellerOrdersCount > 0
+        ? `(${pendingSellerOrdersCount} đơn mới) ${baseTitle}`
+        : baseTitle;
+  }, [isStaffApproved, pendingSellerOrdersCount]);
 
   // Hydrate local IndexedDB cache immediately for instant mobile rendering
   useEffect(() => {
@@ -506,6 +562,13 @@ export default function App() {
     })();
   }, [authReady, userProfile]);
 
+  // Reset real-time order alert tracking only when signed-in user or staff privilege changes
+  useEffect(() => {
+    knownOrderIdsRef.current.clear();
+    initialOrdersLoadedRef.current = false;
+    setIncomingOrderAlerts([]);
+  }, [userProfile?.uid, isStaffApproved]);
+
   // Authenticated user-scoped listeners (Orders, Redemptions, ReadNotifications, Admin Users list)
   useEffect(() => {
     if (!authReady || !userProfile) return;
@@ -522,6 +585,69 @@ export default function App() {
           .sort((a, b) => toJsDate(b.createdAt).getTime() - toJsDate(a.createdAt).getTime());
         setOrders(list);
         void saveLocalCollection('orders', list);
+
+        if (isStaffApproved) {
+          if (!initialOrdersLoadedRef.current) {
+            for (const docSnap of snap.docs) {
+              knownOrderIdsRef.current.add(docSnap.id);
+            }
+            if (!snap.metadata.fromCache) {
+              initialOrdersLoadedRef.current = true;
+            }
+          } else {
+            const newlyArrived: Order[] = [];
+            const handledOrRemovedIds = new Set<string>();
+
+            for (const change of snap.docChanges()) {
+              const ord = change.doc.data() as Order;
+              if (change.type === 'added') {
+                if (!knownOrderIdsRef.current.has(ord.id)) {
+                  knownOrderIdsRef.current.add(ord.id);
+                  const createdMs = ord.createdAt
+                    ? toJsDate(ord.createdAt).getTime()
+                    : Date.now();
+                  const isRecent = Date.now() - createdMs < 5 * 60 * 1000;
+                  if (ord.status === 'pending' && isRecent) {
+                    newlyArrived.push(ord);
+                  }
+                }
+              } else if (change.type === 'modified' && ord.status !== 'pending') {
+                handledOrRemovedIds.add(ord.id);
+              } else if (change.type === 'removed') {
+                handledOrRemovedIds.add(ord.id);
+              }
+            }
+
+            if (handledOrRemovedIds.size > 0) {
+              setIncomingOrderAlerts((prev) =>
+                prev.filter((item) => !handledOrRemovedIds.has(item.id))
+              );
+            }
+
+            if (newlyArrived.length > 0) {
+              setIncomingOrderAlerts((prev) => {
+                const existingIds = new Set(prev.map((o) => o.id));
+                const fresh = newlyArrived.filter((o) => !existingIds.has(o.id));
+                return [...fresh, ...prev].slice(0, 10);
+              });
+
+              if (sellerSoundEnabledRef.current) {
+                playNewOrderChime();
+              }
+
+              for (const ord of newlyArrived) {
+                void fireSellerBrowserNotification(ord, () => {
+                  setIncomingOrderAlerts((prev) => prev.filter((item) => item.id !== ord.id));
+                  setActiveTab('admin');
+                  setAdminSectionJump((prev) => ({
+                    section: 'orders',
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                });
+              }
+            }
+          }
+        }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'orders')
     );
@@ -1475,7 +1601,26 @@ export default function App() {
         userProfile={userProfile}
         unreadNotifications={unreadNotificationsCount}
         isStaffApproved={isStaffApproved}
+        pendingSellerOrders={pendingSellerOrdersCount}
       />
+
+      {isStaffApproved && (
+        <SellerOrderAlertBanner
+          alerts={incomingOrderAlerts}
+          onViewOrder={(order) => {
+            setIncomingOrderAlerts((prev) => prev.filter((item) => item.id !== order.id));
+            setActiveTab('admin');
+            setAdminSectionJump((prev) => ({
+              section: 'orders',
+              nonce: (prev?.nonce ?? 0) + 1,
+            }));
+          }}
+          onDismiss={(orderId) =>
+            setIncomingOrderAlerts((prev) => prev.filter((item) => item.id !== orderId))
+          }
+          onDismissAll={() => setIncomingOrderAlerts([])}
+        />
+      )}
 
       {!isOnline && (
         <div className="fixed bottom-20 md:bottom-6 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
@@ -1580,6 +1725,9 @@ export default function App() {
               onAddPromotion={handleAddPromotion}
               onOpenProductQr={(p) => setQrProduct(p)}
               onForceCloudLocalSync={handleForceCloudLocalSync}
+              requestedSection={adminSectionJump}
+              sellerSoundEnabled={sellerSoundEnabled}
+              onToggleSellerSound={() => setSellerSoundEnabled((prev) => !prev)}
             />
           </Suspense>
         )}

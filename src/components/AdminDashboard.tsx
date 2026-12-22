@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Bell,
   BellPlus,
   Building2,
   Check,
@@ -29,6 +30,8 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -61,6 +64,13 @@ import {
   getPersonalBankAccounts,
   normalizeVietQrText,
 } from '../lib/vietnamBanks';
+import {
+  BrowserNotifyPermission,
+  getBrowserNotifyPermission,
+  playNewOrderChime,
+  requestSellerNotificationPermission,
+  unlockSellerAudio,
+} from '../lib/sellerAlerts';
 
 interface AdminDashboardProps {
   currentUser: UserProfile;
@@ -117,9 +127,12 @@ interface AdminDashboardProps {
   }) => Promise<void>;
   onOpenProductQr: (product: Product) => void;
   onForceCloudLocalSync: () => Promise<void>;
+  requestedSection?: { section: AdminSection; nonce: number } | null;
+  sellerSoundEnabled?: boolean;
+  onToggleSellerSound?: () => void;
 }
 
-type AdminSection = 'analytics' | 'orders' | 'approvals' | 'catalog' | 'promotions' | 'sync';
+export type AdminSection = 'analytics' | 'orders' | 'approvals' | 'catalog' | 'promotions' | 'sync';
 type ChartPeriod = 'day' | 'week' | 'month';
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -152,6 +165,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onAddPromotion,
   onOpenProductQr,
   onForceCloudLocalSync,
+  requestedSection,
+  sellerSoundEnabled = true,
+  onToggleSellerSound,
 }) => {
   const isSuperAdmin = currentUser.role === 'super_admin';
   const canManageCatalog = currentUser.role === 'super_admin' || currentUser.role === 'admin';
@@ -162,6 +178,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [period, setPeriod] = useState<ChartPeriod>('day');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [notifyPermission, setNotifyPermission] = useState<BrowserNotifyPermission>(() =>
+    getBrowserNotifyPermission()
+  );
   const [syncStats, setSyncStats] = useState<LocalSyncStats>({ lastSyncedAt: null, collections: {} });
   const [syncing, setSyncing] = useState(false);
 
@@ -232,6 +251,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setInviteBranchId(branches[0].id);
     }
   }, [branches, inviteBranchId]);
+
+  useEffect(() => {
+    if (requestedSection) {
+      setSection(requestedSection.section);
+      if (requestedSection.section === 'orders') {
+        setOrderStatusFilter('all');
+      }
+    }
+  }, [requestedSection]);
 
   const showToast = (msg: string) => {
     setActionToast(msg);
@@ -599,6 +627,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onToggleSellerSound && (
+            <button
+              type="button"
+              onClick={() => {
+                unlockSellerAudio();
+                onToggleSellerSound();
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border text-xs sm:text-sm font-medium transition-colors min-h-[42px] ${
+                sellerSoundEnabled
+                  ? 'bg-emerald-50 border-[#0F766E]/30 text-[#0F766E]'
+                  : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+              }`}
+            >
+              {sellerSoundEnabled ? (
+                <Volume2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <VolumeX className="w-4 h-4 shrink-0" />
+              )}
+              <span>{sellerSoundEnabled ? 'Chuông báo đơn: Bật' : 'Chuông báo đơn: Tắt'}</span>
+            </button>
+          )}
+
+          {notifyPermission !== 'unsupported' && notifyPermission !== 'granted' && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await requestSellerNotificationPermission();
+                setNotifyPermission(res);
+                if (res === 'granted') {
+                  playNewOrderChime();
+                  showToast('Đã bật thông báo đơn hàng mới trên trình duyệt & thiết bị.');
+                } else if (res === 'denied') {
+                  showToast('Trình duyệt đang chặn thông báo. Bạn vẫn nhận chuông và thẻ báo đơn trực tiếp trên ứng dụng.');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs sm:text-sm font-medium hover:bg-amber-100 transition-colors min-h-[42px]"
+            >
+              <Bell className="w-4 h-4 shrink-0" />
+              <span>Bật thông báo đẩy</span>
+            </button>
+          )}
+
           <select
             value={branchFilter}
             onChange={(e) => setBranchFilter(e.target.value)}
